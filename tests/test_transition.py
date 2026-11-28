@@ -1,12 +1,21 @@
 """
-Unit tests for track switch transitions and automatic artwork updates.
+Unit tests for track switch transitions: particle animations and cyber decode.
 """
 
 import time
-from PIL import Image
 from termusic.artwork.palette import AlbumPalette
+from termusic.artwork.morph import (
+    parse_ansi_lines,
+    unparse_grid,
+    crush_grid_step,
+    generate_deconstruction_frames,
+    generate_construction_frames,
+    ParticleMorphTransition,
+)
 from termusic.artwork.transition import TrackTransitionManager, apply_scanline_reveal, decode_title
 from termusic.artwork.ascii_art import ASCIIArtworkConverter
+from termusic.config import THEME
+import random
 
 
 def test_decode_title():
@@ -30,35 +39,144 @@ def test_scanline_reveal():
     assert "O" in res[-1]
 
 
+def test_ansi_parse_and_unparse():
+    lines = [
+        f"{THEME.accent_cyan}HELLO{THEME.reset} {THEME.accent_violet}WORLD{THEME.reset}",
+        f"{THEME.accent_icy}######{THEME.reset}",
+    ]
+    w, h = 20, 2
+    grid = parse_ansi_lines(lines, w, h)
+    assert len(grid) == 2
+    assert len(grid[0]) == 20
+    assert len(grid[1]) == 20
+
+    # Unparse back into ANSI lines
+    rebuilt = unparse_grid(grid)
+    assert len(rebuilt) == 2
+    assert "HELLO" in rebuilt[0]
+    assert "WORLD" in rebuilt[0]
+    assert "######" in rebuilt[1]
+
+
+def test_ascii_morph_crush_step():
+    w, h = 10, 5
+    lines = [" " * w] * h
+    # Place characters at left and right edges of middle row
+    lines[2] = "A" + " " * (w - 2) + "B"
+
+    grid = parse_ansi_lines(lines, w, h)
+    rng = random.Random(42)
+    next_grid = crush_grid_step(grid, w, h, THEME.accent_cyan, rng)
+
+    assert next_grid is not None
+    # Outer boundaries should be cleared
+    assert next_grid[2][0][0] == " "
+    assert next_grid[2][w - 1][0] == " "
+    # Particles should have moved inward
+    chars = [c for c, _ in next_grid[2] if c != " "]
+    assert len(chars) == 2
+
+
+def test_generate_deconstruction_and_construction():
+    w, h = 16, 6
+    lines = [f"{THEME.accent_cyan}{'#' * w}{THEME.reset}"] * h
+    decon = generate_deconstruction_frames(lines, w, h, THEME.accent_cyan, target_count=6)
+    assert len(decon) == 6
+    # First frame is the original artwork
+    assert "#" in decon[0][0]
+
+    recon = generate_construction_frames(lines, w, h, THEME.accent_violet, target_count=6)
+    assert len(recon) == 6
+    # Final frame is the exact target artwork
+    assert recon[-1] == lines
+
+
+def test_particle_morph_transition_state_machine():
+    pal1 = AlbumPalette.default_theme()
+    pal2 = AlbumPalette.default_theme()
+    w, h = 12, 6
+    lines1 = ["X" * w] * h
+    lines2 = ["Y" * w] * h
+
+    morph = ParticleMorphTransition(fps=60)
+    assert morph.is_active() is False
+
+    # 1. Start morph deconstruction
+    morph.start_morph(lines1, w, h, pal1, pal2)
+    assert morph.is_active() is True
+    assert morph.state == "COLLAPSING"
+
+    frame = morph.get_current_frame()
+    assert frame is not None
+    assert len(frame) == h
+
+    # 2. Supply target artwork
+    morph.supply_target_artwork(lines2, pal2)
+    assert morph.is_active() is True
+
+    # Calling supply_target_artwork repeatedly with the same lines should be idempotent
+    morph.supply_target_artwork(lines2, pal2)
+
+    # 3. Fast-forward through all frames
+    morph._current_frame_idx = len(morph._frames)
+    final_frame = morph.get_current_frame()
+    assert final_frame == lines2
+    assert morph.is_active() is False
+
+
+def test_particle_morph_holding_vortex():
+    pal1 = AlbumPalette.default_theme()
+    pal2 = AlbumPalette.default_theme()
+    w, h = 14, 6
+    lines1 = ["A" * w] * h
+
+    morph = ParticleMorphTransition(fps=60)
+    morph.start_morph(lines1, w, h, pal1, pal2)
+
+    # Fast forward collapse without supplying target artwork
+    morph._current_frame_idx = len(morph._frames)
+    vortex_frame = morph.get_current_frame(phase=1.0)
+
+    assert morph.state == "HOLDING"
+    assert vortex_frame is not None
+    assert len(vortex_frame) == h
+
+
 def test_transition_manager_lifecycle():
-    tm = TrackTransitionManager(reveal_duration=0.1, title_duration=0.1)
-    tm.on_track_changed("track_1", ["art_1"])
+    tm = TrackTransitionManager(fps=60, title_duration=0.1)
+    pal = AlbumPalette.default_theme()
+    w, h = 16, 6
+    art1 = ["1" * w] * h
+    art2 = ["2" * w] * h
+
+    tm.on_track_changed("track_1", art1, width=w, height=h, from_palette=pal, to_palette=pal)
 
     assert tm.current_track_id == "track_1"
     assert tm.is_art_final is False
-    assert tm.is_revealing() is False
+    assert tm.is_morphing() is True
 
     # Image arrives
-    tm.on_image_loaded()
-    assert tm.is_revealing() is True
-    assert 0.0 <= tm.get_reveal_progress() <= 1.0
+    tm.on_image_loaded(art2, pal)
+    assert tm.is_morphing() is True
 
-    time.sleep(0.12)
-    assert tm.get_reveal_progress() >= 1.0
+    # Step through frames
+    frame = tm.get_morph_frame(0.0)
+    assert frame is not None
+    assert len(frame) == h
 
+    # Mark complete
     tm.mark_complete()
     assert tm.is_art_final is True
-    assert tm.is_revealing() is False
+    assert tm.is_morphing() is False
 
 
 def test_animated_fallback_artwork_sheen():
     converter = ASCIIArtworkConverter()
     pal = AlbumPalette.default_theme()
 
-    # Different phases should produce different rotating reflection lines
     art1 = converter.create_fallback_artwork(24, 12, pal, phase=0.0)
     art2 = converter.create_fallback_artwork(24, 12, pal, phase=1.57)
 
     assert len(art1) == 12
     assert len(art2) == 12
-    assert art1 != art2  # Rotating sheen produces different ASCII characters
+    assert art1 != art2

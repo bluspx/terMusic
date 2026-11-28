@@ -11,7 +11,7 @@ from typing import Optional
 
 from termusic.artwork.fetcher import ArtworkFetcher
 from termusic.artwork.palette import AlbumPalette
-from termusic.artwork.transition import TrackTransitionManager, apply_scanline_reveal, decode_title
+from termusic.artwork.transition import TrackTransitionManager, decode_title
 from termusic.audio.cava import CavaManager
 from termusic.audio.pipewire import PipeWireResolver, PipeWireStream
 from termusic.config import DEFAULT_FRAMERATE
@@ -186,7 +186,15 @@ class TerMusicApp:
                     # Detect track change
                     current_track_id = self._current_player.metadata.track_id or self._current_player.metadata.title
                     if current_track_id != self._last_track_id:
-                        self.transition.on_track_changed(current_track_id, self._cached_artwork_lines)
+                        target_pal = self.artwork.get_palette(self._current_player.metadata.art_url)
+                        self.transition.on_track_changed(
+                            new_track_id=current_track_id,
+                            current_artwork=self._cached_artwork_lines,
+                            width=layout.art_w,
+                            height=layout.art_h,
+                            from_palette=self._current_palette,
+                            to_palette=target_pal,
+                        )
                         self._last_track_id = current_track_id
 
                     art_url = self._current_player.metadata.art_url
@@ -199,27 +207,28 @@ class TerMusicApp:
 
                     # Check image availability
                     image_ready = self.artwork.has_image(art_url)
+                    anim_phase = (time.time() - self.transition.switch_time) * 4.2
 
                     if image_ready:
                         if not self.transition.is_art_final:
-                            # Image freshly arrived! Begin scanline reveal transition
-                            self.transition.on_image_loaded()
+                            # Image freshly arrived! Supply to morph transition engine
                             full_art = self.artwork.get_ascii_artwork(
                                 art_url=art_url,
                                 max_w=layout.art_w,
                                 max_h=layout.art_h,
                                 palette=self._current_palette,
                             )
-                            if self.transition.is_revealing():
-                                progress = self.transition.get_reveal_progress()
-                                self._cached_artwork_lines = apply_scanline_reveal(
-                                    old_lines=self.transition.prev_artwork,
-                                    new_lines=full_art,
-                                    progress=progress,
-                                    width=layout.art_w,
-                                    height=layout.art_h,
-                                    palette=self._current_palette,
-                                )
+                            self.transition.on_image_loaded(full_art, self._current_palette)
+
+                            if self.transition.is_morphing():
+                                morph_frame = self.transition.get_morph_frame(phase=anim_phase)
+                                if morph_frame:
+                                    self._cached_artwork_lines = morph_frame
+                                else:
+                                    self._cached_artwork_lines = full_art
+                                    self.transition.mark_complete()
+                                    self._last_art_url = art_url
+                                    self._last_art_dimensions = target_dims
                             else:
                                 self._cached_artwork_lines = full_art
                                 self.transition.mark_complete()
@@ -237,15 +246,26 @@ class TerMusicApp:
                                 self._last_art_url = art_url
                                 self._last_art_dimensions = target_dims
                     else:
-                        # Image still downloading or missing
+                        # Image still downloading or not available
                         self.transition.is_art_final = False
-                        anim_phase = (time.time() - self.transition.switch_time) * 4.2
-                        self._cached_artwork_lines = self.artwork.converter.create_fallback_artwork(
-                            width=layout.art_w,
-                            height=layout.art_h,
-                            palette=self._current_palette,
-                            phase=anim_phase,
-                        )
+                        if self.transition.is_morphing():
+                            morph_frame = self.transition.get_morph_frame(phase=anim_phase)
+                            if morph_frame:
+                                self._cached_artwork_lines = morph_frame
+                            else:
+                                self._cached_artwork_lines = self.artwork.converter.create_fallback_artwork(
+                                    width=layout.art_w,
+                                    height=layout.art_h,
+                                    palette=self._current_palette,
+                                    phase=anim_phase,
+                                )
+                        else:
+                            self._cached_artwork_lines = self.artwork.converter.create_fallback_artwork(
+                                width=layout.art_w,
+                                height=layout.art_h,
+                                palette=self._current_palette,
+                                phase=anim_phase,
+                            )
                         if art_url:
                             self.artwork.request_artwork(art_url)
 
