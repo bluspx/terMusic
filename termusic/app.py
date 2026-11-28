@@ -11,6 +11,7 @@ from typing import Optional
 
 from termusic.artwork.fetcher import ArtworkFetcher
 from termusic.artwork.palette import AlbumPalette
+from termusic.artwork.transition import TrackTransitionManager, apply_scanline_reveal, decode_title
 from termusic.audio.cava import CavaManager
 from termusic.audio.pipewire import PipeWireResolver, PipeWireStream
 from termusic.config import DEFAULT_FRAMERATE
@@ -52,6 +53,8 @@ class TerMusicApp:
         self._cached_artwork_lines: list[str] = []
         self._last_art_url = ""
         self._last_art_dimensions = (0, 0)
+        self._last_track_id: Optional[str] = None
+        self.transition = TrackTransitionManager(reveal_duration=0.35, title_duration=0.22)
 
     def handle_input(self, key: str, current_bars: int) -> bool:
         """Process keyboard commands. Returns False to quit, True to continue."""
@@ -180,24 +183,76 @@ class TerMusicApp:
 
                 # 5. Artwork and Palette update
                 if self._current_player:
+                    # Detect track change
+                    current_track_id = self._current_player.metadata.track_id or self._current_player.metadata.title
+                    if current_track_id != self._last_track_id:
+                        self.transition.on_track_changed(current_track_id, self._cached_artwork_lines)
+                        self._last_track_id = current_track_id
+
                     art_url = self._current_player.metadata.art_url
+                    target_dims = (layout.art_w, layout.art_h)
+
                     # Update target palette from fetcher
                     target_pal = self.artwork.get_palette(art_url)
                     self._target_palette = target_pal
-
-                    # Smooth palette transition (lerp factor ~0.20 per frame for smooth 0.3s glide)
                     self._current_palette = self._current_palette.lerp(self._target_palette, 0.20)
 
-                    target_dims = (layout.art_w, layout.art_h)
-                    if art_url != self._last_art_url or target_dims != self._last_art_dimensions:
-                        self._cached_artwork_lines = self.artwork.get_ascii_artwork(
-                            art_url=art_url,
-                            max_w=layout.art_w,
-                            max_h=layout.art_h,
+                    # Check image availability
+                    image_ready = self.artwork.has_image(art_url)
+
+                    if image_ready:
+                        if not self.transition.is_art_final:
+                            # Image freshly arrived! Begin scanline reveal transition
+                            self.transition.on_image_loaded()
+                            full_art = self.artwork.get_ascii_artwork(
+                                art_url=art_url,
+                                max_w=layout.art_w,
+                                max_h=layout.art_h,
+                                palette=self._current_palette,
+                            )
+                            if self.transition.is_revealing():
+                                progress = self.transition.get_reveal_progress()
+                                self._cached_artwork_lines = apply_scanline_reveal(
+                                    old_lines=self.transition.prev_artwork,
+                                    new_lines=full_art,
+                                    progress=progress,
+                                    width=layout.art_w,
+                                    height=layout.art_h,
+                                    palette=self._current_palette,
+                                )
+                            else:
+                                self._cached_artwork_lines = full_art
+                                self.transition.mark_complete()
+                                self._last_art_url = art_url
+                                self._last_art_dimensions = target_dims
+                        else:
+                            # Already final, regenerate on resize or URL change
+                            if target_dims != self._last_art_dimensions or art_url != self._last_art_url:
+                                self._cached_artwork_lines = self.artwork.get_ascii_artwork(
+                                    art_url=art_url,
+                                    max_w=layout.art_w,
+                                    max_h=layout.art_h,
+                                    palette=self._current_palette,
+                                )
+                                self._last_art_url = art_url
+                                self._last_art_dimensions = target_dims
+                    else:
+                        # Image still downloading or missing
+                        self.transition.is_art_final = False
+                        anim_phase = (time.time() - self.transition.switch_time) * 4.2
+                        self._cached_artwork_lines = self.artwork.converter.create_fallback_artwork(
+                            width=layout.art_w,
+                            height=layout.art_h,
                             palette=self._current_palette,
+                            phase=anim_phase,
                         )
-                        self._last_art_url = art_url
-                        self._last_art_dimensions = target_dims
+                        if art_url:
+                            self.artwork.request_artwork(art_url)
+
+                    # Subtle cyber decode title reveal on track switch
+                    disp_title = self._current_player.metadata.title
+                    if self.transition.get_title_progress() < 1.0:
+                        disp_title = decode_title(disp_title, self.transition.get_title_progress())
 
                     box_lines = render_player_view(
                         player=self._current_player,
@@ -206,6 +261,7 @@ class TerMusicApp:
                         layout=layout,
                         palette=self._current_palette,
                         diagnostic_msg=self._stream_diagnostic,
+                        display_title=disp_title,
                     )
                 else:
                     # Idle screen

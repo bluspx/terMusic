@@ -55,6 +55,7 @@ def render_player_view(
     layout: LayoutPlan,
     palette: Optional[AlbumPalette] = None,
     diagnostic_msg: Optional[str] = None,
+    display_title: Optional[str] = None,
 ) -> List[str]:
     """
     Render full-terminal music player interface where the ASCII album art dominates the screen.
@@ -108,7 +109,8 @@ def render_player_view(
 
     # Title & Source tag line
     source_tag = f"SOURCE: {player.source_name.upper()}"
-    title_text = f"{pal.dominant_ansi}{THEME.bold}{meta.title.upper()}{THEME.reset}"
+    raw_title = display_title if display_title is not None else meta.title
+    title_text = f"{pal.dominant_ansi}{THEME.bold}{raw_title.upper()}{THEME.reset}"
     title_vlen = visible_len(title_text)
     source_vlen = len(source_tag)
 

@@ -134,11 +134,13 @@ class ASCIIArtworkConverter:
         width: int,
         height: int,
         palette: Optional[AlbumPalette] = None,
+        phase: float = 0.0,
     ) -> List[str]:
         """
-        Generates a responsive geometric retro-futuristic vinyl / audio emblem
-        when cover artwork is loading or unavailable.
+        Generates a responsive geometric retro-futuristic vinyl record emblem
+        with dynamic light reflections when cover artwork is loading or unavailable.
         """
+        import math
         w = max(4, width)
         h = max(2, height)
         pal = palette or AlbumPalette.default_theme()
@@ -150,17 +152,33 @@ class ASCIIArtworkConverter:
                 nx = (x / (w - 1) if w > 1 else 0) * 2.0 - 1.0
                 ny = (y / (h - 1) if h > 1 else 0) * 2.0 - 1.0
                 dist = (nx**2 + ny**2) ** 0.5
+                angle = (math.atan2(ny, nx) + phase) % math.pi
 
-                if 0.85 <= dist <= 1.02:
-                    row.append(f"{pal.dominant_ansi}#{THEME.reset}")
-                elif 0.55 <= dist <= 0.70:
-                    row.append(f"{pal.secondary_ansi}:{THEME.reset}")
-                elif 0.20 <= dist <= 0.35:
-                    row.append(f"{pal.highlight_ansi}*{THEME.reset}")
-                elif dist < 0.15:
+                # Dynamic glistening light sheen reflection
+                is_sheen = 0.20 <= dist <= 0.88 and abs(angle - math.pi / 2) < 0.24
+
+                if 0.86 <= dist <= 1.02:
+                    # Outer vinyl rim
+                    char = "█" if is_sheen else "#"
+                    row.append(f"{pal.highlight_ansi if is_sheen else pal.dominant_ansi}{char}{THEME.reset}")
+                elif 0.45 <= dist < 0.86:
+                    # Sound grooves
+                    if is_sheen:
+                        row.append(f"{pal.highlight_ansi}*{THEME.reset}")
+                    elif int(dist * 14) % 2 == 0:
+                        row.append(f"{pal.secondary_ansi}:{THEME.reset}")
+                    else:
+                        row.append(f"{pal.muted_ansi}.{THEME.reset}")
+                elif 0.16 <= dist < 0.45:
+                    # Center label area
+                    char = "*" if is_sheen else "~"
+                    row.append(f"{pal.highlight_ansi if is_sheen else pal.dominant_ansi}{char}{THEME.reset}")
+                elif dist < 0.16:
+                    # Center spindle hole
                     row.append(f"{THEME.fg_primary}@{THEME.reset}")
                 else:
-                    row.append(f"{pal.muted_ansi}.{THEME.reset}")
+                    # Clean canvas space outside the circular vinyl record
+                    row.append(" ")
             lines.append("".join(row))
 
         return lines

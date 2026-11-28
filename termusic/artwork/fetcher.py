@@ -110,6 +110,18 @@ class ArtworkFetcher:
 
         self._executor.submit(_fetch_task, url)
 
+    def has_image(self, url: str) -> bool:
+        """Check if artwork image is already decoded and ready in memory."""
+        return bool(url and url in self._loaded_images)
+
+    def is_pending(self, url: str) -> bool:
+        """Check if artwork download is actively in-flight."""
+        return bool(url and url in self._pending_urls)
+
+    def has_failed(self, url: str) -> bool:
+        """Check if artwork download failed."""
+        return bool(url and url in self._failed_urls)
+
     def get_palette(self, art_url: str) -> AlbumPalette:
         """Return the extracted palette if available, or default fallback palette."""
         if art_url in self._extracted_palettes:
@@ -122,16 +134,17 @@ class ArtworkFetcher:
         max_w: int,
         max_h: int,
         palette: Optional[AlbumPalette] = None,
+        phase: float = 0.0,
     ) -> List[str]:
         """
         Get colored ASCII artwork for current track scaled to full available space.
         If ready, converts and returns TrueColor lines.
-        If loading or missing, returns clean fallback artwork.
+        If loading or missing, returns animated fallback artwork.
         """
         pal = palette or self.get_palette(art_url)
 
         if not art_url:
-            return self.converter.create_fallback_artwork(max_w, max_h, pal)
+            return self.converter.create_fallback_artwork(max_w, max_h, pal, phase=phase)
 
         if art_url in self._loaded_images:
             img = self._loaded_images[art_url]
@@ -140,7 +153,7 @@ class ArtworkFetcher:
 
         # Trigger background fetch if not pending
         self.request_artwork(art_url)
-        return self.converter.create_fallback_artwork(max_w, max_h, pal)
+        return self.converter.create_fallback_artwork(max_w, max_h, pal, phase=phase)
 
     def shutdown(self):
         self._executor.shutdown(wait=False)
