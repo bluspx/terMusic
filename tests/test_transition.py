@@ -10,6 +10,9 @@ from termusic.artwork.morph import (
     crush_grid_step,
     generate_deconstruction_frames,
     generate_construction_frames,
+    generate_transform_frames,
+    lerp_color,
+    parse_rgb,
     ParticleMorphTransition,
 )
 from termusic.artwork.transition import TrackTransitionManager, apply_scanline_reveal, decode_title
@@ -180,3 +183,49 @@ def test_animated_fallback_artwork_sheen():
     assert len(art1) == 12
     assert len(art2) == 12
     assert art1 != art2
+
+
+def test_lerp_color_truecolor():
+    c1 = "\033[38;2;100;100;100m"
+    c2 = "\033[38;2;200;200;200m"
+    mid = lerp_color(c1, c2, 0.5)
+    rgb = parse_rgb(mid)
+    assert rgb == (150, 150, 150)
+    assert parse_rgb(lerp_color(c1, c2, 0.0)) == (100, 100, 100)
+    assert parse_rgb(lerp_color(c1, c2, 1.0)) == (200, 200, 200)
+
+
+def test_generate_transform_frames_three_stages():
+    pal1 = AlbumPalette.default_theme()
+    pal2 = AlbumPalette.default_theme()
+    w, h = 30, 9
+    lines1 = [f"{THEME.accent_cyan}{'A' * w}{THEME.reset}"] * h
+    lines2 = [f"{THEME.accent_icy}{'B' * w}{THEME.reset}"] * h
+
+    frames = generate_transform_frames(lines1, lines2, w, h, pal1, pal2, total_frames=24)
+    assert len(frames) == 25  # 24 steps + 1 exact final frame
+
+    # Stage 1: Initial frames hold old artwork, with new characters beginning to fall from top
+    assert "A" in frames[0][h - 1]
+
+    # Stage 2: Rearrangement across middle frames contains both A and B
+    mid_frame_text = "".join(frames[12])
+    assert "A" in mid_frame_text
+    assert "B" in mid_frame_text
+
+    # Stage 3: Discarded A characters drop down off the bottom
+    # Final frame matches exact lines2
+    assert frames[-1] == lines2
+    assert "A" not in "".join(frames[-1])
+    assert "B" in "".join(frames[-1])
+
+
+def test_generate_transform_frames_empty_artwork():
+    pal = AlbumPalette.default_theme()
+    w, h = 20, 6
+    empty_lines = [" " * w] * h
+    target_lines = [f"{THEME.accent_cyan}{'#' * w}{THEME.reset}"] * h
+
+    frames = generate_transform_frames(empty_lines, target_lines, w, h, pal, pal, total_frames=12)
+    assert len(frames) == 13
+    assert frames[-1] == target_lines

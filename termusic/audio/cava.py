@@ -1,19 +1,22 @@
 """
 CAVA child process manager and raw output reader.
-Supervises isolated CAVA instances targeting specific PipeWire streams.
+Supervises isolated CAVA instances targeting PipeWire (Linux) or CoreAudio/PortAudio (macOS).
 """
 
 from __future__ import annotations
+
 import atexit
 import logging
 import os
+import re
 import signal
 import subprocess
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 
-from termusic.config import PIPE_DIR, CACHE_DIR, DEFAULT_FRAMERATE
+from termusic.config import CACHE_DIR, DEFAULT_FRAMERATE, PIPE_DIR
+from termusic.platform import find_binary
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +27,9 @@ class CavaManager:
     def __init__(self, bars: int = 24, framerate: int = DEFAULT_FRAMERATE):
         self.bars = bars
         self.framerate = framerate
-        self.current_source_serial: Optional[int] = None
+        self.current_source_serial: Optional[Union[int, str]] = None
+        self.current_method: str = "pipewire"
+        self.last_error: Optional[str] = None
         self._proc: Optional[subprocess.Popen] = None
         self._fifo_path: Optional[Path] = None
         self._config_path: Optional[Path] = None
@@ -38,22 +43,45 @@ class CavaManager:
     def is_active(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def start(self, source_serial: int, bars: Optional[int] = None) -> bool:
-        """Launch or reconfigure CAVA targeting the exact PipeWire stream object.serial."""
+    def start(
+        self,
+        source_serial: Union[int, str],
+        bars: Optional[int] = None,
+        method: str = "pipewire",
+        source: Optional[Union[int, str]] = None,
+    ) -> bool:
+        """Launch or reconfigure CAVA targeting the specified audio backend and source."""
         if bars is not None:
             self.bars = max(4, bars)
 
-        # If already running with the exact same source and bar count, don't restart
-        if self.is_active() and self.current_source_serial == source_serial and len(self._last_frame) == self.bars:
+        effective_source = source if source is not None else source_serial
+
+        # If already running with the exact same backend, source, and bar count, don't restart
+        if (
+            self.is_active()
+            and self.current_method == method
+            and self.current_source_serial == effective_source
+            and len(self._last_frame) == self.bars
+        ):
             return True
 
+        cava_bin = find_binary("cava")
+        if not cava_bin:
+            self.last_error = "cava binary not found in PATH or Homebrew directories"
+            logger.error(self.last_error)
+            self.stop()
+            return False
+
         self.stop()
-        self.current_source_serial = source_serial
+        self.last_error = None
+        self.current_method = method
+        self.current_source_serial = effective_source
         self._last_frame = [0] * self.bars
 
-        # Setup FIFO path
+        # Setup FIFO path with filesystem-safe token
         pid = os.getpid()
-        self._fifo_path = PIPE_DIR / f"cava_{pid}_{source_serial}.fifo"
+        safe_token = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(effective_source)).strip("_") or "default"
+        self._fifo_path = PIPE_DIR / f"cava_{pid}_{method}_{safe_token}.fifo"
         if self._fifo_path.exists():
             try:
                 self._fifo_path.unlink()
@@ -63,11 +91,12 @@ class CavaManager:
         try:
             os.mkfifo(str(self._fifo_path))
         except Exception as e:
+            self.last_error = f"Failed to create FIFO: {e}"
             logger.error("Failed to create FIFO %s: %s", self._fifo_path, e)
             return False
 
         # Generate isolated CAVA config
-        self._config_path = CACHE_DIR / f"cava_{pid}_{source_serial}.conf"
+        self._config_path = CACHE_DIR / f"cava_{pid}_{method}_{safe_token}.conf"
         config_content = f"""
 [general]
 framerate = {self.framerate}
@@ -81,39 +110,55 @@ higher_cutoff_freq = 14000
 sleep_timer = 0
 
 [input]
-method = pipewire
-source = {source_serial}
+method = {method}
+source = {effective_source}
 
 [output]
 method = raw
 raw_target = {self._fifo_path}
 data_format = binary
 bit_format = 8bit
+channels = mono
 
 [smoothing]
-noise_reduction = 45
+noise_reduction = 77
 """
         try:
             self._config_path.write_text(config_content)
         except Exception as e:
+            self.last_error = f"Failed to write CAVA config: {e}"
             logger.error("Failed to write CAVA config: %s", e)
             return False
 
         # Launch CAVA process
         try:
             self._proc = subprocess.Popen(
-                ["cava", "-p", str(self._config_path)],
+                [cava_bin, "-p", str(self._config_path)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 preexec_fn=os.setsid,
             )
-            time.sleep(0.08)  # Short pause for CAVA to open FIFO and connect
+            time.sleep(0.10)  # Short pause for CAVA to open FIFO and connect
+
+            # Fail fast if CAVA exited immediately (e.g. missing macOS audio permission or bad device)
+            if self._proc.poll() is not None:
+                stderr_out = ""
+                if self._proc.stderr is not None:
+                    try:
+                        stderr_out = self._proc.stderr.read().decode("utf-8", errors="ignore").strip()
+                    except Exception:
+                        pass
+                self.last_error = stderr_out or f"cava exited with code {self._proc.returncode}"
+                logger.warning("CAVA exited during startup (%s): %s", method, self.last_error)
+                self.stop()
+                return False
 
             # Open FIFO for reading in non-blocking mode
             self._fifo_fd = os.open(str(self._fifo_path), os.O_RDONLY | os.O_NONBLOCK)
             self._is_running = True
             return True
         except Exception as e:
+            self.last_error = str(e)
             logger.error("Failed to start CAVA: %s", e)
             self.stop()
             return False

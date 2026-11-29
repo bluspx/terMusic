@@ -11,6 +11,8 @@ CACHE_DIR = Path(os.path.expanduser("~/.cache/termusic"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 ARTWORK_CACHE_DIR = CACHE_DIR / "artwork"
 ARTWORK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+LYRICS_CACHE_DIR = CACHE_DIR / "lyrics"
+LYRICS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 PIPE_DIR = CACHE_DIR / "pipes"
 PIPE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -18,6 +20,8 @@ PIPE_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_FRAMERATE = 30
 DEFAULT_BAR_WIDTH = 1
 DEFAULT_BAR_SPACING = 1
+DEFAULT_CAVA_ENABLED = True
+DEFAULT_LYRICS_ENABLED = True
 MIN_BARS = 8
 MAX_BARS = 64
 ASCII_MAX_RANGE = 100

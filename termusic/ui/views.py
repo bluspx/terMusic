@@ -3,7 +3,7 @@ Full-terminal ASCII view rendering templates with adaptive album-derived color t
 """
 
 from __future__ import annotations
-from typing import List, Optional
+from typing import Any, List, Optional, Tuple
 
 from termusic.config import THEME
 from termusic.mpris.player import PlayerState
@@ -48,6 +48,109 @@ def render_progress_bar(
     )
 
 
+def render_stream_stats_hud(
+    player: PlayerState,
+    stream: Optional[Any],
+    layout: LayoutPlan,
+    palette: AlbumPalette,
+    diagnostic_msg: Optional[str] = None,
+) -> List[str]:
+    """
+    Renders compact technical audio stream telemetry & diagnostics HUD for the bottom panel.
+    Returns exactly layout.info_h rows, designed to sit cleanly in the compressed bottom area.
+    """
+    pal = palette
+    inner_w = layout.box_w - 4
+    info_h = layout.info_h if layout.info_h > 0 else 4
+    hud_rows: List[str] = []
+
+    meta = player.metadata
+    cur_pos = player.estimated_position()
+    tot_len = meta.length_sec
+    pct = (cur_pos / tot_len * 100.0) if tot_len > 0 else 0.0
+
+    c_head = f"{pal.highlight_ansi}{THEME.bold}"
+    c_label = pal.secondary_ansi
+    c_val = pal.dominant_ansi
+    c_dim = pal.dim_ansi
+    c_border = pal.muted_ansi
+
+    sw_dom = f"{pal.dominant_ansi}██{THEME.reset}"
+    sw_sec = f"{pal.secondary_ansi}██{THEME.reset}"
+    sw_hi = f"{pal.highlight_ansi}██{THEME.reset}"
+    sw_mut = f"{pal.muted_ansi}██{THEME.reset}"
+
+    stream_serial = str(stream.object_serial) if stream else "UNLINKED"
+    stream_node = str(stream.node_id) if stream else "N/A"
+    stream_state = stream.state.upper() if stream else ("SEARCHING" if diagnostic_msg else "STANDBY")
+    stream_app = stream.application_name if stream else player.source_name
+    stream_pid = str((stream.pid if stream else None) or player.pid or "N/A")
+    stream_backend = getattr(stream, "backend", "PipeWire") if stream else "Audio"
+
+    # Row 1: Header boundary
+    h_title = " [ TELEMETRY & AUDIO STREAM ] "
+    d_avail = max(0, inner_w - len(h_title) - 2)
+    l_d = 2
+    r_d = max(0, d_avail - l_d)
+    hud_rows.append(f"{c_border}+" + "-" * l_d + f"{c_head}{h_title}{THEME.reset}{c_border}" + "-" * r_d + f"+{THEME.reset}")
+
+    # Row 2: Engine, State, Application, PID
+    line2 = (
+        f"| {c_label}ENGINE:{THEME.reset} {c_val}{stream_backend}/CAVA{THEME.reset} ({pal.highlight_ansi}{stream_state}{THEME.reset})"
+        f"  {c_label}TARGET:{THEME.reset} {c_val}{truncate(stream_app, 16)}{THEME.reset} (PID:{stream_pid})"
+    )
+    vlen2 = visible_len(line2)
+    if vlen2 < inner_w - 1:
+        line2 += " " * (inner_w - 1 - vlen2) + f"{c_border}|{THEME.reset}"
+    else:
+        line2 = truncate(line2, inner_w - 1) + f"{c_border}|{THEME.reset}"
+    hud_rows.append(line2)
+
+    # Row 3: Stream Serial, Node ID, Spec & Track info
+    track_title_short = truncate(meta.title, max(24, inner_w - 55))
+    artist_short = truncate(meta.artist, max(16, (inner_w - 45) // 2))
+    line3 = (
+        f"| {c_label}STREAM:{THEME.reset} #{stream_serial} (Node:{stream_node})"
+        f"  {c_label}BY:{THEME.reset} {c_val}{artist_short}{THEME.reset}"
+        f"  {c_label}TRACK:{THEME.reset} {c_val}{track_title_short}{THEME.reset} ({pct:.0f}%)"
+    )
+    vlen3 = visible_len(line3)
+    if vlen3 < inner_w - 1:
+        line3 += " " * (inner_w - 1 - vlen3) + f"{c_border}|{THEME.reset}"
+    else:
+        line3 = truncate(line3, inner_w - 1) + f"{c_border}|{THEME.reset}"
+    hud_rows.append(line3)
+
+    # Row 4: Palette Swatches & Canvas/FPS
+    line4 = (
+        f"| {c_label}PALETTE:{THEME.reset} Dom{sw_dom} Hi{sw_hi} Sec{sw_sec} Mut{sw_mut}"
+        f"  {c_label}CANVAS:{THEME.reset} {layout.art_w}x{layout.art_h} ({layout.box_w}x{layout.term_h})"
+        f"  {c_label}CAVA:{THEME.reset} {layout.spectrum_bars}b"
+    )
+    vlen4 = visible_len(line4)
+    if vlen4 < inner_w - 1:
+        line4 += " " * (inner_w - 1 - vlen4) + f"{c_border}|{THEME.reset}"
+    else:
+        line4 = truncate(line4, inner_w - 1) + f"{c_border}|{THEME.reset}"
+    hud_rows.append(line4)
+
+    # Row 5 (if info_h >= 5): Closing boundary with dismiss shortcut
+    if info_h >= 5:
+        close_hint = f" [ PRESS {pal.highlight_ansi}I{c_dim} TO CLOSE HUD ] "
+        c_avail = max(0, inner_w - visible_len(close_hint) - 2)
+        l_c = 2
+        r_c = max(0, c_avail - l_c)
+        hud_rows.append(f"{c_border}+" + "-" * l_c + f"{c_dim}{close_hint}{c_border}" + "-" * r_c + f"+{THEME.reset}")
+
+    # Ensure exact line count
+    if len(hud_rows) > info_h:
+        hud_rows = hud_rows[:info_h]
+    elif len(hud_rows) < info_h:
+        hud_rows.extend([""] * (info_h - len(hud_rows)))
+
+    return hud_rows
+
+
 def render_player_view(
     player: PlayerState,
     spectrum: SpectrumVisualizer,
@@ -56,6 +159,9 @@ def render_player_view(
     palette: Optional[AlbumPalette] = None,
     diagnostic_msg: Optional[str] = None,
     display_title: Optional[str] = None,
+    stream: Optional[Any] = None,
+    show_info_hud: bool = False,
+    active_lyrics: Optional[Tuple[Optional[str], Optional[str]]] = None,
 ) -> List[str]:
     """
     Render full-terminal music player interface where the ASCII album art dominates the screen.
@@ -81,12 +187,10 @@ def render_player_view(
     # 1. Top border
     lines.append(b_h)
 
-    # 2. Upper Canvas: Large ASCII Album Artwork
-    # Top padding rows
+    # 2. Upper Canvas: Large ASCII Album Artwork (ALWAYS visible, scaled/compressed when bottom HUD is active)
     for _ in range(layout.art_pad_top):
         lines.append(wrap_row(""))
 
-    # Artwork rows
     art_left_spaces = " " * layout.art_pad_left
     for row_idx in range(layout.art_h):
         if row_idx < len(artwork_lines):
@@ -95,7 +199,6 @@ def render_player_view(
         else:
             lines.append(wrap_row(""))
 
-    # Bottom padding rows
     for _ in range(layout.art_pad_bottom):
         lines.append(wrap_row(""))
 
@@ -107,24 +210,10 @@ def render_player_view(
     cur_pos = player.estimated_position()
     tot_len = meta.length_sec
 
-    # Title & Source tag line
-    source_tag = f"SOURCE: {player.source_name.upper()}"
+    # Title line
     raw_title = display_title if display_title is not None else meta.title
     title_text = f"{pal.dominant_ansi}{THEME.bold}{raw_title.upper()}{THEME.reset}"
-    title_vlen = visible_len(title_text)
-    source_vlen = len(source_tag)
-
-    if inner_w - title_vlen - source_vlen >= 3:
-        sp = inner_w - title_vlen - source_vlen
-        header_row = f"{title_text}{' ' * sp}{pal.dim_ansi}{source_tag}{THEME.reset}"
-    else:
-        # Narrow width fallback
-        title_avail = max(10, inner_w - source_vlen - 2)
-        trunc_title = truncate(title_text, title_avail)
-        sp = max(1, inner_w - visible_len(trunc_title) - source_vlen)
-        header_row = f"{trunc_title}{' ' * sp}{pal.dim_ansi}{source_tag}{THEME.reset}"
-
-    lines.append(wrap_row(header_row))
+    lines.append(wrap_row(title_text))
 
     # Artist & Album line
     if layout.show_album and meta.album:
@@ -132,6 +221,40 @@ def render_player_view(
     else:
         sub_text = f"{pal.secondary_ansi}{meta.artist}{THEME.reset}"
     lines.append(wrap_row(sub_text))
+
+    # 5. Synced Floating Lyrics Section
+    if layout.show_lyrics:
+        if active_lyrics:
+            cur_lyric, next_lyric = active_lyrics
+            if cur_lyric:
+                lyric_str = f"{pal.highlight_ansi}{THEME.bold}♪  {cur_lyric}  ♪{THEME.reset}"
+                lines.append(wrap_row(pad_center(truncate(lyric_str, inner_w), inner_w)))
+                if layout.lyrics_h >= 2:
+                    if next_lyric:
+                        next_str = f"{pal.dim_ansi}{next_lyric}{THEME.reset}"
+                        lines.append(wrap_row(pad_center(truncate(next_str, inner_w), inner_w)))
+                    else:
+                        lines.append(wrap_row(""))
+            else:
+                lines.append(wrap_row(pad_center(f"{pal.dim_ansi}· · · · · ·{THEME.reset}", inner_w)))
+                if layout.lyrics_h >= 2:
+                    lines.append(wrap_row(""))
+        else:
+            lines.append(wrap_row(pad_center(f"{pal.dim_ansi}· · · Synchronizing lyrics · · ·{THEME.reset}", inner_w)))
+            if layout.lyrics_h >= 2:
+                lines.append(wrap_row(""))
+
+    # 6. Technical Audio Stream Telemetry HUD (compressed into bottom panel)
+    if show_info_hud and layout.show_info:
+        hud_lines = render_stream_stats_hud(
+            player=player,
+            stream=stream,
+            layout=layout,
+            palette=pal,
+            diagnostic_msg=diagnostic_msg,
+        )
+        for hl in hud_lines:
+            lines.append(wrap_row(hl))
 
     # Optional CAVA Visualiser Section
     if layout.show_spectrum:
@@ -153,12 +276,16 @@ def render_player_view(
     if layout.show_controls:
         status_word = "PLAY" if player.is_paused else "PAUSE"
         cava_label = "CAVA [ON]" if layout.cava_enabled else "CAVA"
+        lyrics_label = "LYRICS [ON]" if layout.lyrics_enabled else "LYRICS"
+        info_label = "INFO [ON]" if show_info_hud else "INFO"
 
         ctrl_items = [
             f"{pal.highlight_ansi}[B]{THEME.reset} {pal.dim_ansi}PREV{THEME.reset}",
             f"{pal.highlight_ansi}[SPACE]{THEME.reset} {pal.dim_ansi}{status_word}{THEME.reset}",
             f"{pal.highlight_ansi}[N]{THEME.reset} {pal.dim_ansi}NEXT{THEME.reset}",
             f"{pal.highlight_ansi}[V]{THEME.reset} {pal.secondary_ansi if layout.cava_enabled else pal.dim_ansi}{cava_label}{THEME.reset}",
+            f"{pal.highlight_ansi}[L]{THEME.reset} {pal.secondary_ansi if layout.lyrics_enabled else pal.dim_ansi}{lyrics_label}{THEME.reset}",
+            f"{pal.highlight_ansi}[I]{THEME.reset} {pal.secondary_ansi if show_info_hud else pal.dim_ansi}{info_label}{THEME.reset}",
             f"{pal.highlight_ansi}[Q]{THEME.reset} {pal.dim_ansi}QUIT{THEME.reset}",
         ]
         controls_str = "   ".join(ctrl_items)
@@ -170,6 +297,8 @@ def render_player_view(
                 f"{pal.highlight_ansi}[SPC]{pal.dim_ansi}{status_word[:2]}{THEME.reset}",
                 f"{pal.highlight_ansi}[N]{pal.dim_ansi}N{THEME.reset}",
                 f"{pal.highlight_ansi}[V]{pal.dim_ansi}V{THEME.reset}",
+                f"{pal.highlight_ansi}[L]{pal.dim_ansi}L{THEME.reset}",
+                f"{pal.highlight_ansi}[I]{pal.dim_ansi}I{THEME.reset}",
                 f"{pal.highlight_ansi}[Q]{pal.dim_ansi}Q{THEME.reset}",
             ]
             controls_str = "  ".join(ctrl_items)

@@ -7,16 +7,21 @@ import logging
 import signal
 import sys
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from termusic.artwork.fetcher import ArtworkFetcher
 from termusic.artwork.palette import AlbumPalette
 from termusic.artwork.transition import TrackTransitionManager, decode_title
 from termusic.audio.cava import CavaManager
-from termusic.audio.pipewire import PipeWireResolver, PipeWireStream
-from termusic.config import DEFAULT_FRAMERATE
+from termusic.audio.macos import MacOSAudioResolver
+from termusic.audio.pipewire import PipeWireResolver
+from termusic.lyrics.fetcher import LyricsFetcher
+from termusic.config import DEFAULT_CAVA_ENABLED, DEFAULT_FRAMERATE, DEFAULT_LYRICS_ENABLED
+from termusic.macos.detector import MacOSPlayerDetector
+from termusic.macos.player import MacOSController
 from termusic.mpris.detector import PlayerDetector
 from termusic.mpris.player import MPRISController, PlayerState
+from termusic.platform import IS_MACOS
 from termusic.ui.layout import ResponsiveLayoutEngine
 from termusic.ui.spectrum import SpectrumVisualizer
 from termusic.ui.terminal import TerminalManager
@@ -26,25 +31,36 @@ logger = logging.getLogger(__name__)
 
 
 class TerMusicApp:
-    """Coordinates MPRIS detection, PipeWire stream isolation, CAVA audio capture, and TUI rendering."""
+    """Coordinates player detection, audio stream resolution, CAVA capture, and TUI rendering."""
 
-    def __init__(self):
+    def __init__(self, cava_enabled: bool = DEFAULT_CAVA_ENABLED, lyrics_enabled: bool = DEFAULT_LYRICS_ENABLED):
         self.terminal = TerminalManager()
-        self.mpris_controller = MPRISController()
-        self.detector = PlayerDetector(self.mpris_controller)
-        self.pipewire = PipeWireResolver()
+        if IS_MACOS:
+            self.mpris_controller: Any = MacOSController()
+            self.detector: Any = MacOSPlayerDetector(self.mpris_controller)
+            self.pipewire: Any = MacOSAudioResolver()
+        else:
+            self.mpris_controller = MPRISController()
+            self.detector = PlayerDetector(self.mpris_controller)
+            self.pipewire = PipeWireResolver()
+
         self.cava = CavaManager(bars=24, framerate=DEFAULT_FRAMERATE)
         self.artwork = ArtworkFetcher()
+        self.lyrics = LyricsFetcher()
         self.visualizer = SpectrumVisualizer(num_bars=24, max_height=3)
 
         self._running = False
-        self.cava_enabled = False  # Default: Artwork mode (CAVA off)
+        self.cava_enabled = cava_enabled
+        self.lyrics_enabled = lyrics_enabled
+        self.info_hud_enabled = False
 
         self._current_player: Optional[PlayerState] = None
-        self._current_stream: Optional[PipeWireStream] = None
+        self._current_stream: Optional[Any] = None
         self._stream_diagnostic: Optional[str] = None
         self._last_mpris_poll = 0.0
         self._poll_interval = 0.5
+        self._last_cava_retry = 0.0
+        self._cava_retry_interval = 3.0
 
         # Palette smooth transition state
         self._current_palette: AlbumPalette = AlbumPalette.default_theme()
@@ -57,9 +73,20 @@ class TerMusicApp:
         self.transition = TrackTransitionManager(reveal_duration=0.35, title_duration=0.22)
 
     def handle_input(self, key: str, current_bars: int) -> bool:
-        """Process keyboard commands. Returns False to quit, True to continue."""
+        """Process keyboard and mouse commands. Returns False to quit, True to continue."""
         if key in ("q", "esc", "ctrl_c"):
             return False
+
+        if key == "l":
+            self.lyrics_enabled = not self.lyrics_enabled
+            if self.lyrics_enabled and self._current_player:
+                m = self._current_player.metadata
+                self.lyrics.request_lyrics(m.title, m.artist, m.album, m.length_sec)
+            return True
+
+        if key == "i":
+            self.info_hud_enabled = not self.info_hud_enabled
+            return True
 
         if key == "v":
             # Toggle optional CAVA mode
@@ -94,15 +121,48 @@ class TerMusicApp:
             self._last_mpris_poll = 0.0
 
         elif key == "right":
-            self.mpris_controller.seek(bus, +5.0)
+            if IS_MACOS:
+                self.mpris_controller.seek(bus, +5.0, current_pos=self._current_player.estimated_position())
+            else:
+                self.mpris_controller.seek(bus, +5.0)
 
         elif key == "left":
-            self.mpris_controller.seek(bus, -5.0)
+            if IS_MACOS:
+                self.mpris_controller.seek(bus, -5.0, current_pos=self._current_player.estimated_position())
+            else:
+                self.mpris_controller.seek(bus, -5.0)
 
         return True
 
+    def _start_cava_for_stream(self, stream: Any, bars: int) -> bool:
+        """Start CAVA using the backend/source appropriate for the resolved stream."""
+        method = getattr(stream, "method", "pipewire")
+        source = getattr(stream, "source", stream.object_serial)
+        ok = self.cava.start(
+            source_serial=stream.object_serial,
+            bars=bars,
+            method=method,
+            source=source,
+        )
+        if not ok and IS_MACOS and method == "coreaudio" and source == "tap":
+            # Fallback to portaudio if CoreAudio tap lacks macOS recording permission or OS support
+            ok = self.cava.start(
+                source_serial="auto",
+                bars=bars,
+                method="portaudio",
+                source="auto",
+            )
+            if ok:
+                stream.method = "portaudio"
+                stream.source = "auto"
+                stream.backend = "PortAudio"
+                self._stream_diagnostic = "CoreAudio tap unavailable; using PortAudio fallback (grant System Audio Recording permission)."
+        if not ok and self.cava.last_error:
+            self._stream_diagnostic = self.cava.last_error
+        return ok
+
     def update_audio_stream(self, player: Optional[PlayerState], bars: int):
-        """Resolve PipeWire stream for the active player and start CAVA if enabled."""
+        """Resolve audio stream for the active player and start CAVA if enabled."""
         if not player or not self.cava_enabled:
             if self.cava.is_active():
                 self.cava.stop()
@@ -116,9 +176,10 @@ class TerMusicApp:
 
         self._current_stream = stream
         self._stream_diagnostic = diag
+        self._last_cava_retry = time.time()
 
         if stream and self.cava_enabled:
-            self.cava.start(source_serial=stream.object_serial, bars=bars)
+            self._start_cava_for_stream(stream, bars)
         else:
             if self.cava.is_active():
                 self.cava.stop()
@@ -145,7 +206,13 @@ class TerMusicApp:
 
                 # 1. Get terminal size and responsive layout
                 term_w, term_h = self.terminal.get_size()
-                layout = ResponsiveLayoutEngine.calculate_layout(term_w, term_h, cava_enabled=self.cava_enabled)
+                layout = ResponsiveLayoutEngine.calculate_layout(
+                    term_w,
+                    term_h,
+                    cava_enabled=self.cava_enabled,
+                    lyrics_enabled=self.lyrics_enabled,
+                    info_enabled=self.info_hud_enabled,
+                )
                 self.visualizer.update_size(layout.spectrum_bars, layout.spectrum_h)
 
                 # 2. Process keyboard input
@@ -160,18 +227,23 @@ class TerMusicApp:
                     self._current_player = self.detector.get_selected_player()
                     self._last_mpris_poll = now
 
-                    # Update PipeWire stream if player changed
+                    # Update audio stream if player changed
                     new_bus = self._current_player.bus_name if self._current_player else None
                     if new_bus != prev_bus or (self._current_player and not self._current_stream):
                         if self.cava_enabled:
                             self.update_audio_stream(self._current_player, layout.spectrum_bars)
-                elif self._current_player and self.cava_enabled and not self.cava.is_active():
+                elif (
+                    self._current_player
+                    and self.cava_enabled
+                    and not self.cava.is_active()
+                    and (now - self._last_cava_retry) >= self._cava_retry_interval
+                ):
                     self.update_audio_stream(self._current_player, layout.spectrum_bars)
 
                 # Update CAVA bar count on resize if active
                 if self.cava.is_active() and self.cava.bars != layout.spectrum_bars:
                     if self._current_stream:
-                        self.cava.start(source_serial=self._current_stream.object_serial, bars=layout.spectrum_bars)
+                        self._start_cava_for_stream(self._current_stream, layout.spectrum_bars)
 
                 # 4. Audio frame read (only if CAVA is active)
                 if self.cava_enabled and self.cava.is_active():
@@ -185,7 +257,10 @@ class TerMusicApp:
                 if self._current_player:
                     # Detect track change
                     current_track_id = self._current_player.metadata.track_id or self._current_player.metadata.title
+                    m = self._current_player.metadata
                     if current_track_id != self._last_track_id:
+                        if self.lyrics_enabled and m.title and m.title != "No Track Playing":
+                            self.lyrics.request_lyrics(m.title, m.artist, m.album, m.length_sec)
                         target_pal = self.artwork.get_palette(self._current_player.metadata.art_url)
                         self.transition.on_track_changed(
                             new_track_id=current_track_id,
@@ -196,6 +271,11 @@ class TerMusicApp:
                             to_palette=target_pal,
                         )
                         self._last_track_id = current_track_id
+                    elif self.lyrics_enabled and m.title and m.title != "No Track Playing":
+                        # Ensure lyrics are triggered if not yet loaded or pending
+                        l_key = self.lyrics.get_track_key(m.title, m.artist)
+                        if l_key not in self.lyrics._loaded_lyrics and l_key not in self.lyrics._pending_keys:
+                            self.lyrics.request_lyrics(m.title, m.artist, m.album, m.length_sec)
 
                     art_url = self._current_player.metadata.art_url
                     target_dims = (layout.art_w, layout.art_h)
@@ -274,6 +354,17 @@ class TerMusicApp:
                     if self.transition.get_title_progress() < 1.0:
                         disp_title = decode_title(disp_title, self.transition.get_title_progress())
 
+                    cur_pos = self._current_player.estimated_position()
+                    active_lyrics = (
+                        self.lyrics.get_active_lyrics(
+                            self._current_player.metadata.title,
+                            self._current_player.metadata.artist,
+                            cur_pos,
+                        )
+                        if self.lyrics_enabled
+                        else None
+                    )
+
                     box_lines = render_player_view(
                         player=self._current_player,
                         spectrum=self.visualizer,
@@ -282,6 +373,9 @@ class TerMusicApp:
                         palette=self._current_palette,
                         diagnostic_msg=self._stream_diagnostic,
                         display_title=disp_title,
+                        stream=self._current_stream,
+                        show_info_hud=self.info_hud_enabled,
+                        active_lyrics=active_lyrics,
                     )
                 else:
                     # Idle screen
@@ -314,4 +408,5 @@ class TerMusicApp:
         self._running = False
         self.cava.stop()
         self.artwork.shutdown()
+        self.lyrics.shutdown()
         self.terminal.restore()

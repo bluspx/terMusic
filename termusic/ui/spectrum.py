@@ -48,7 +48,8 @@ class SpectrumVisualizer:
             target = (raw_bars[i] / 255.0) * self.max_height if is_playing else 0.0
 
             if target > self._current_levels[i]:
-                self._current_levels[i] = target
+                # Responsive attack
+                self._current_levels[i] = self._current_levels[i] * 0.25 + target * 0.75
             else:
                 self._current_levels[i] = max(
                     0.0,
@@ -95,23 +96,27 @@ class SpectrumVisualizer:
                 else:
                     color = col_treble
 
+                is_last_col = (col == self.num_bars - 1)
+                spacer = "" if is_last_col else " "
+
                 # Peak marker
                 if row_floor <= peak < row_ceil and peak > 0.3 and peak > (lvl + 0.4):
-                    row_chunks.append(f"{col_peak}.{THEME.reset} ")
+                    row_chunks.append(f"{col_peak}.{THEME.reset}{spacer}")
                     continue
 
                 if lvl >= row_ceil:
                     char = SPECTRUM_BLOCKS[-1]
-                    row_chunks.append(f"{color}{char}{THEME.reset} ")
+                    row_chunks.append(f"{color}{char}{THEME.reset}{spacer}")
                 elif lvl > row_floor:
                     frac = (lvl - row_floor) / (row_ceil - row_floor)
                     b_idx = max(1, min(n_blocks, int(frac * n_blocks)))
                     char = SPECTRUM_BLOCKS[b_idx]
-                    row_chunks.append(f"{color}{char}{THEME.reset} ")
+                    row_chunks.append(f"{color}{char}{THEME.reset}{spacer}")
                 else:
-                    row_chunks.append("  ")
+                    row_chunks.append(f" {spacer}")
 
-            lines.append("".join(row_chunks).rstrip())
+            # Keep exact fixed visual width across all rows to prevent horizontal center jitter
+            lines.append("".join(row_chunks))
 
         return lines
 
@@ -140,6 +145,8 @@ class SpectrumVisualizer:
             norm = min(1.0, val / float(self.max_height)) if self.max_height > 0 else 0.0
             idx = int(norm * (n_sym - 1))
             sym = symbols[idx]
-            chunks.append(f"{color}{sym}{THEME.reset} ")
+            is_last_col = (i == len(self._waveform_history) - 1)
+            spacer = "" if is_last_col else " "
+            chunks.append(f"{color}{sym}{THEME.reset}{spacer}")
 
-        return "".join(chunks).rstrip()
+        return "".join(chunks)

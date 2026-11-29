@@ -3,9 +3,11 @@ Asynchronous artwork retrieval, disk caching, background loading, and palette ex
 """
 
 from __future__ import annotations
+import base64
 import concurrent.futures
 import hashlib
 import logging
+import platform
 from io import BytesIO
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -49,7 +51,19 @@ class ArtworkFetcher:
             except Exception as e:
                 logger.debug("Failed reading cached image %s: %s", cache_path, e)
 
-        # 2. Local filesystem
+        # 2. Inline data URI (data:image/...;base64,...)
+        if url.startswith("data:image/") and ";base64," in url:
+            try:
+                _, b64_payload = url.split(";base64,", 1)
+                data = base64.b64decode(b64_payload)
+                img = Image.open(BytesIO(data))
+                img.load()
+                return img
+            except Exception as e:
+                logger.debug("Failed decoding data URI artwork: %s", e)
+                return None
+
+        # 3. Local filesystem
         if url.startswith("file://") or url.startswith("/"):
             path_str = urllib.parse.unquote(url[7:] if url.startswith("file://") else url)
             p = Path(path_str)
@@ -62,12 +76,13 @@ class ArtworkFetcher:
                     logger.debug("Failed loading local image %s: %s", p, e)
             return None
 
-        # 3. HTTP / HTTPS
+        # 4. HTTP / HTTPS
         if url.startswith("http://") or url.startswith("https://"):
             try:
+                os_label = platform.system() or "Linux"
                 req = urllib.request.Request(
                     url,
-                    headers={"User-Agent": "terMusic/2.0 (Linux; ASCII Visualiser)"},
+                    headers={"User-Agent": f"terMusic/2.0 ({os_label}; ASCII Visualiser)"},
                 )
                 with urllib.request.urlopen(req, timeout=4.0) as resp:
                     data = resp.read(10 * 1024 * 1024)

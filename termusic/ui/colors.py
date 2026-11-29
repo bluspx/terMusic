@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from termusic.config import THEME
 
-ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+ANSI_ESCAPE_RE = re.compile(r"\x1B(?:\][^\x1b\x07]*(?:\x1b\\|\x07)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
 
 
 def strip_ansi(text: str) -> str:

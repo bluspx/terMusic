@@ -115,7 +115,9 @@ class TrackTransitionManager:
             from_pal = from_palette or AlbumPalette.default_theme()
             to_pal = to_palette or AlbumPalette.default_theme()
 
-            if lines and w > 0 and h > 0:
+            if w > 0 and h > 0:
+                if not lines:
+                    lines = [" " * w] * h
                 self.morph.start_morph(
                     from_lines=lines,
                     width=w,

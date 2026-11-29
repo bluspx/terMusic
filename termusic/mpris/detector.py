@@ -9,8 +9,13 @@ import subprocess
 import time
 from typing import Dict, List, Optional, Tuple
 
-from jeepney import DBusAddress, new_method_call
-from jeepney.io.blocking import open_dbus_connection
+try:
+    from jeepney import DBusAddress, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+except ImportError:  # pragma: no cover - non-Linux platforms (e.g. macOS)
+    DBusAddress = None  # type: ignore[assignment]
+    new_method_call = None  # type: ignore[assignment]
+    open_dbus_connection = None  # type: ignore[assignment]
 
 from termusic.mpris.player import MPRISController, PlayerState, TrackMetadata
 
@@ -28,6 +33,8 @@ class PlayerDetector:
 
     def list_mpris_bus_names(self) -> List[str]:
         """Query DBus daemon for all available MPRIS bus names."""
+        if open_dbus_connection is None or DBusAddress is None or new_method_call is None:
+            return []
         conn = None
         try:
             conn = open_dbus_connection(bus="SESSION")

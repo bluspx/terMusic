@@ -7,8 +7,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 
-from jeepney import DBusAddress, new_method_call
-from jeepney.io.blocking import open_dbus_connection
+try:
+    from jeepney import DBusAddress, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+except ImportError:  # pragma: no cover - non-Linux platforms (e.g. macOS)
+    DBusAddress = None  # type: ignore[assignment]
+    new_method_call = None  # type: ignore[assignment]
+    open_dbus_connection = None  # type: ignore[assignment]
 
 
 @dataclass
@@ -124,6 +129,9 @@ class MPRISController:
         self._init_conn()
 
     def _init_conn(self):
+        if open_dbus_connection is None:
+            self._conn = None
+            return
         try:
             self._conn = open_dbus_connection(bus="SESSION")
         except Exception:
@@ -132,7 +140,7 @@ class MPRISController:
     def _call(self, bus_name: str, path: str, iface: str, method: str, signature: str = "", args: tuple = ()):
         if self._conn is None:
             self._init_conn()
-        if self._conn is None:
+        if self._conn is None or DBusAddress is None or new_method_call is None:
             return None
 
         addr = DBusAddress(path, bus_name=bus_name, interface=iface)

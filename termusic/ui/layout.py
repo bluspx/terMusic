@@ -28,6 +28,12 @@ class LayoutPlan:
     # Bottom panel controls & visualizer geometry
     bottom_panel_h: int
     cava_enabled: bool
+    lyrics_enabled: bool
+    show_lyrics: bool
+    lyrics_h: int
+    info_enabled: bool
+    show_info: bool
+    info_h: int
     spectrum_bars: int
     spectrum_h: int
     show_spectrum: bool
@@ -42,7 +48,13 @@ class ResponsiveLayoutEngine:
     """Calculates responsive component geometries taking full advantage of the terminal canvas."""
 
     @staticmethod
-    def calculate_layout(term_w: int, term_h: int, cava_enabled: bool = False) -> LayoutPlan:
+    def calculate_layout(
+        term_w: int,
+        term_h: int,
+        cava_enabled: bool = True,
+        lyrics_enabled: bool = True,
+        info_enabled: bool = False,
+    ) -> LayoutPlan:
         w = max(36, term_w)
         h = max(10, term_h)
 
@@ -60,8 +72,11 @@ class ResponsiveLayoutEngine:
             show_waveform = False
             show_album = False
             show_controls = h >= 11
-            # separator(1) + title(1) + [spectrum(2)] + progress(1) + [controls(1)] + bottom_border(1)
-            bottom_panel_h = 4 + (spectrum_h if show_spectrum else 0) + (1 if show_controls else 0)
+            show_lyrics = lyrics_enabled and h >= 14
+            lyrics_h = 1 if show_lyrics else 0
+            show_info = info_enabled and h >= 14
+            info_h = 4 if show_info else 0
+            bottom_panel_h = 4 + (spectrum_h if show_spectrum else 0) + (1 if show_controls else 0) + lyrics_h + info_h
         else:
             # Standard & large full-terminal layout
             show_spectrum = cava_enabled
@@ -69,8 +84,19 @@ class ResponsiveLayoutEngine:
             show_waveform = cava_enabled and h >= 28
             show_album = h >= 16
             show_controls = h >= 13
-            # separator(1) + title/source(1) + artist/album(1) + [spectrum(2-3)] + progress(1) + [controls(1)] + bottom_border(1)
-            bottom_panel_h = 4 + (1 if show_album else 0) + (spectrum_h if show_spectrum else 0) + (1 if show_waveform else 0) + (1 if show_controls else 0)
+            show_lyrics = lyrics_enabled and h >= 16
+            lyrics_h = 2 if (show_lyrics and h >= 22) else (1 if show_lyrics else 0)
+            show_info = info_enabled and h >= 15
+            info_h = 5 if (show_info and h >= 22) else (4 if show_info else 0)
+            bottom_panel_h = (
+                4
+                + (1 if show_album else 0)
+                + (spectrum_h if show_spectrum else 0)
+                + (1 if show_waveform else 0)
+                + (1 if show_controls else 0)
+                + lyrics_h
+                + info_h
+            )
 
         # Upper canvas available for large ASCII artwork
         # Top border = 1 line
@@ -113,6 +139,12 @@ class ResponsiveLayoutEngine:
             show_artwork=True,
             bottom_panel_h=bottom_panel_h,
             cava_enabled=cava_enabled,
+            lyrics_enabled=lyrics_enabled,
+            show_lyrics=show_lyrics,
+            lyrics_h=lyrics_h,
+            info_enabled=info_enabled,
+            show_info=show_info,
+            info_h=info_h,
             spectrum_bars=spectrum_bars,
             spectrum_h=spectrum_h,
             show_spectrum=show_spectrum,
