@@ -247,9 +247,14 @@ def test_app_macos_wiring_and_coreaudio_fallback():
 
     with patch("termusic.app.IS_MACOS", True):
         app = TerMusicApp()
+        assert app.cava_enabled is False
         assert isinstance(app.mpris_controller, MacOSController)
         assert isinstance(app.detector, MacOSPlayerDetector)
         assert isinstance(app.pipewire, MacOSAudioResolver)
+
+        app_opt_in = TerMusicApp(cava_enabled=True)
+        assert app_opt_in.cava_enabled is True
+        app_opt_in.shutdown()
 
         stream = MacOSAudioStream(
             object_serial="tap",
@@ -274,3 +279,20 @@ def test_app_macos_wiring_and_coreaudio_fallback():
         assert stream.backend == "PortAudio"
         assert app._stream_diagnostic is not None
         app.shutdown()
+
+
+def test_cli_parse_args():
+    from termusic.__main__ import parse_args
+
+    default_args = parse_args([])
+    assert default_args.cava is False
+    assert default_args.no_cava is False
+    assert default_args.no_lyrics is False
+
+    cava_args = parse_args(["--cava", "--no-lyrics"])
+    assert cava_args.cava is True
+    assert cava_args.no_cava is False
+    assert cava_args.no_lyrics is True
+
+    no_cava_args = parse_args(["--no-cava"])
+    assert no_cava_args.no_cava is True

@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 class TerMusicApp:
     """Coordinates player detection, audio stream resolution, CAVA capture, and TUI rendering."""
 
-    def __init__(self, cava_enabled: bool = DEFAULT_CAVA_ENABLED, lyrics_enabled: bool = DEFAULT_LYRICS_ENABLED):
+    def __init__(self, cava_enabled: Optional[bool] = None, lyrics_enabled: bool = DEFAULT_LYRICS_ENABLED):
         self.terminal = TerminalManager()
         if IS_MACOS:
             self.mpris_controller: Any = MacOSController()
@@ -50,7 +50,10 @@ class TerMusicApp:
         self.visualizer = SpectrumVisualizer(num_bars=24, max_height=3)
 
         self._running = False
-        self.cava_enabled = cava_enabled
+        if cava_enabled is None:
+            self.cava_enabled = False if IS_MACOS else DEFAULT_CAVA_ENABLED
+        else:
+            self.cava_enabled = cava_enabled
         self.lyrics_enabled = lyrics_enabled
         self.info_hud_enabled = False
 

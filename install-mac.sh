@@ -3,6 +3,7 @@ set -euo pipefail
 
 # terMusic macOS Installer
 # Supports both Apple Silicon (arm64 / M-series) and Intel (x86_64) Macs.
+# Runs in zero-permission Artwork + Synced Lyrics mode by default (CAVA is optional).
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${HOME}/Library/Application Support/termusic/venv"
@@ -12,6 +13,7 @@ LOCAL_BIN_LINK="${LOCAL_BIN_DIR}/termusic"
 DEV_MODE=0
 INSTALL_SYS_DEPS=1
 WITH_MEDIA_CONTROL=0
+WITH_CAVA=0
 WITH_BLACKHOLE=0
 UNINSTALL=0
 AUTO_YES=0
@@ -22,8 +24,9 @@ Usage: ./install-mac.sh [OPTIONS]
 
 Options:
   --dev                 Install in editable/development mode (-e)
-  --with-media-control  Also install ungive/media-control (recommended for browser YouTube Music)
-  --with-blackhole      Also install blackhole-2ch (needed on macOS < 14.2)
+  --with-media-control  Install ungive/media-control (recommended for browser YouTube Music)
+  --with-cava           Also install cava (optional; off by default to avoid audio TCC prompts)
+  --with-blackhole      Also install blackhole-2ch (implies --with-cava, for macOS < 14.2)
   --no-sys-deps         Skip Homebrew dependency installation
   -y, --yes             Non-interactive mode (no prompts)
   --uninstall           Remove terMusic venv and launcher symlinks
@@ -35,7 +38,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dev) DEV_MODE=1; shift ;;
     --with-media-control) WITH_MEDIA_CONTROL=1; shift ;;
-    --with-blackhole) WITH_BLACKHOLE=1; shift ;;
+    --with-cava) WITH_CAVA=1; shift ;;
+    --with-blackhole) WITH_BLACKHOLE=1; WITH_CAVA=1; shift ;;
     --no-sys-deps) INSTALL_SYS_DEPS=0; shift ;;
     -y|--yes) AUTO_YES=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -85,83 +89,67 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
 fi
 
 MACOS_VER="$(sw_vers -productVersion 2>/dev/null || echo "0.0")"
-MACOS_MAJOR="${MACOS_VER%%.*}"
-MACOS_REST="${MACOS_VER#*.}"
-MACOS_MINOR="${MACOS_REST%%.*}"
-[[ "$MACOS_MAJOR" =~ ^[0-9]+$ ]] || MACOS_MAJOR=0
-[[ "$MACOS_MINOR" =~ ^[0-9]+$ ]] || MACOS_MINOR=0
-
 log "Detected macOS ${MACOS_VER} (${ARCH})."
 
-if [[ "$INSTALL_SYS_DEPS" -eq 1 ]]; then
-  if [[ -z "$BREW_BIN" ]]; then
-    err "Homebrew is required to install dependencies. Install it from https://brew.sh and re-run."
-  fi
-
-  log "Installing cava via Homebrew (${BREW_BIN})..."
-  "$BREW_BIN" install cava
-
-  # Ensure Python >= 3.10 is available
-  NEED_PY=1
-  for cand in "$(command -v python3 || true)" "/opt/homebrew/bin/python3" "/usr/local/bin/python3"; do
+has_python_310() {
+  local cand
+  for cand in \
+    "${BREW_BIN_DIR:+${BREW_BIN_DIR}/python3.13}" \
+    "${BREW_BIN_DIR:+${BREW_BIN_DIR}/python3.12}" \
+    "${BREW_BIN_DIR:+${BREW_BIN_DIR}/python3.11}" \
+    "${BREW_BIN_DIR:+${BREW_BIN_DIR}/python3.10}" \
+    "${BREW_BIN_DIR:+${BREW_BIN_DIR}/python3}" \
+    "$(command -v python3 || true)" \
+    "/opt/homebrew/bin/python3" \
+    "/usr/local/bin/python3"; do
     if [[ -n "$cand" && -x "$cand" ]] && "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-      NEED_PY=0
-      break
+      echo "$cand"
+      return 0
     fi
   done
-  if [[ "$NEED_PY" -eq 1 ]]; then
-    log "Installing Python 3.12 via Homebrew..."
+  return 1
+}
+
+if [[ "$INSTALL_SYS_DEPS" -eq 1 ]]; then
+  if ! has_python_310 >/dev/null; then
+    if [[ -z "$BREW_BIN" ]]; then
+      err "Python >= 3.10 or Homebrew is required. Install Homebrew (https://brew.sh) or Python >= 3.10 and re-run."
+    fi
+    log "Installing Python 3.12 via Homebrew (${BREW_BIN})..."
     "$BREW_BIN" install python@3.12
   fi
 
-  if [[ "$WITH_MEDIA_CONTROL" -eq 0 && "$AUTO_YES" -eq 0 ]]; then
-    printf '[terMusic] Install optional media-control for browser YouTube Music & macOS 15.4+ Now Playing? [Y/n] '
-    read -r reply
-    if [[ -z "$reply" || "$reply" =~ ^[Yy]$ ]]; then
-      WITH_MEDIA_CONTROL=1
-    fi
-  fi
-
-  if [[ "$WITH_MEDIA_CONTROL" -eq 1 ]]; then
-    log "Installing ungive/media-control..."
-    "$BREW_BIN" tap ungive/media-control
-    "$BREW_BIN" install media-control
-  fi
-
-  if (( MACOS_MAJOR < 14 || (MACOS_MAJOR == 14 && MACOS_MINOR < 2) )); then
-    if [[ "$WITH_BLACKHOLE" -eq 0 && "$AUTO_YES" -eq 0 ]]; then
-      printf '[terMusic] macOS < 14.2 detected. Install blackhole-2ch for system audio capture? [Y/n] '
-      read -r bh_reply
-      if [[ -z "$bh_reply" || "$bh_reply" =~ ^[Yy]$ ]]; then
-        WITH_BLACKHOLE=1
+  if [[ -n "$BREW_BIN" ]]; then
+    if [[ "$WITH_MEDIA_CONTROL" -eq 0 && "$AUTO_YES" -eq 0 ]]; then
+      printf '[terMusic] Install optional media-control for browser YouTube Music & macOS 15.4+ Now Playing? [Y/n] '
+      read -r reply
+      if [[ -z "$reply" || "$reply" =~ ^[Yy]$ ]]; then
+        WITH_MEDIA_CONTROL=1
       fi
     fi
-  fi
 
-  if [[ "$WITH_BLACKHOLE" -eq 1 ]]; then
-    log "Installing blackhole-2ch..."
-    "$BREW_BIN" install blackhole-2ch
-    warn "Open 'Audio MIDI Setup' -> '+' -> 'Create Multi-Output Device' (Speakers + BlackHole 2ch) and select it as System Sound Output."
+    if [[ "$WITH_MEDIA_CONTROL" -eq 1 ]]; then
+      log "Installing ungive/media-control..."
+      "$BREW_BIN" tap ungive/media-control
+      "$BREW_BIN" install media-control
+    fi
+
+    if [[ "$WITH_CAVA" -eq 1 ]]; then
+      log "Installing optional cava via Homebrew..."
+      "$BREW_BIN" install cava
+    fi
+
+    if [[ "$WITH_BLACKHOLE" -eq 1 ]]; then
+      log "Installing blackhole-2ch..."
+      "$BREW_BIN" install blackhole-2ch
+      warn "Open 'Audio MIDI Setup' -> '+' -> 'Create Multi-Output Device' (Speakers + BlackHole 2ch) and select it as Sound Output."
+    fi
+  elif [[ "$WITH_MEDIA_CONTROL" -eq 1 || "$WITH_CAVA" -eq 1 || "$WITH_BLACKHOLE" -eq 1 ]]; then
+    err "Homebrew is required for --with-media-control / --with-cava / --with-blackhole."
   fi
 fi
 
-# Pick the best Python >= 3.10 binary
-PYTHON_BIN=""
-for cand in \
-  "${BREW_BIN_DIR}/python3.13" \
-  "${BREW_BIN_DIR}/python3.12" \
-  "${BREW_BIN_DIR}/python3.11" \
-  "${BREW_BIN_DIR}/python3.10" \
-  "${BREW_BIN_DIR}/python3" \
-  "$(command -v python3 || true)" \
-  "/opt/homebrew/bin/python3" \
-  "/usr/local/bin/python3"; do
-  if [[ -n "$cand" && -x "$cand" ]] && "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-    PYTHON_BIN="$cand"
-    break
-  fi
-done
-
+PYTHON_BIN="$(has_python_310 || true)"
 [[ -z "$PYTHON_BIN" ]] && err "Python >= 3.10 not found. Install Python 3.12 (brew install python@3.12) and re-run."
 
 log "Using Python: $PYTHON_BIN ($("$PYTHON_BIN" --version 2>&1))"
@@ -192,8 +180,7 @@ if [[ ":$PATH:" != *":$(dirname "$INSTALLED_LINK"):"* ]]; then
   printf '  export PATH="%s:$PATH"\n' "$(dirname "$INSTALLED_LINK")"
 fi
 
-if (( MACOS_MAJOR > 14 || (MACOS_MAJOR == 14 && MACOS_MINOR >= 2) )); then
-  log "Audio capture uses macOS CoreAudio Tap. Grant 'System Audio Recording' permission to your terminal on first run."
-fi
-
 log "Done! Launch with: termusic"
+if [[ "$WITH_CAVA" -eq 1 ]]; then
+  log "CAVA is off by default on macOS; launch with 'termusic --cava' (or press 'V') once audio permissions are granted to your terminal."
+fi

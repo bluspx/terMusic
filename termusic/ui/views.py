@@ -8,6 +8,7 @@ from typing import Any, List, Optional, Tuple
 from termusic.config import THEME
 from termusic.mpris.player import PlayerState
 from termusic.artwork.palette import AlbumPalette
+from termusic.platform import IS_MACOS
 from termusic.ui.colors import (
     pad_center,
     pad_right,
@@ -358,10 +359,15 @@ def render_idle_view(
         elif r == center_row - 1:
             lines.append(wrap_row(pad_center(f"{pal.dim_ansi}. : :  {pal.secondary_ansi}STANDBY{pal.dim_ansi}  : : .{THEME.reset}", inner_w)))
         elif r == center_row + 1:
+            sources_msg = (
+                f"{pal.dominant_ansi}Spotify{pal.dim_ansi}, {pal.secondary_ansi}Apple Music{pal.dim_ansi}, or {pal.highlight_ansi}YouTube Music"
+                if IS_MACOS
+                else f"{pal.dominant_ansi}Spotify{pal.dim_ansi} or {pal.highlight_ansi}YouTube Music"
+            )
             lines.append(
                 wrap_row(
                     pad_center(
-                        f"{pal.dim_ansi}Awaiting active playback from {pal.dominant_ansi}Spotify{pal.dim_ansi} or {pal.highlight_ansi}YouTube Music{THEME.reset}",
+                        f"{pal.dim_ansi}Awaiting active playback from {sources_msg}{THEME.reset}",
                         inner_w,
                     )
                 )

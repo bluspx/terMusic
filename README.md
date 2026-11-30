@@ -57,15 +57,15 @@ Useful flags:
 ```
 
 What it does:
-- Detects your Homebrew prefix automatically (`/opt/homebrew` on Apple Silicon, `/usr/local` on Intel).
-- Installs `cava` (and Python >= 3.10 if needed) via Homebrew.
+- Detects your Homebrew prefix automatically (`/opt/homebrew` on Apple Silicon, `/usr/local` on Intel) or uses any existing Python `>= 3.10`.
+- Runs in **zero-permission Artwork + Synced Lyrics mode by default** (no `cava`, no BlackHole, and no System Audio Recording TCC permissions required).
 - Offers optional `ungive/media-control` for browser **YouTube Music** and full Now Playing support on macOS 15.4+.
-- On macOS **< 14.2** (such as older Intel Macs), offers `blackhole-2ch` for system audio loopback.
 - Creates an isolated virtual environment at `~/Library/Application Support/termusic/venv` and links `termusic` into your Homebrew `bin` (or `~/.local/bin/termusic`).
 
 Useful flags:
 - `./install-mac.sh --with-media-control` — auto-install `ungive/media-control`
-- `./install-mac.sh --with-blackhole` — auto-install `blackhole-2ch`
+- `./install-mac.sh --with-cava` — also install `cava` (opt-in via `termusic --cava` or `V`)
+- `./install-mac.sh --with-blackhole` — also install `cava` + `blackhole-2ch` (for macOS `< 14.2`)
 - `./install-mac.sh --dev` — editable install for local development
 - `./install-mac.sh --no-sys-deps` — skip Homebrew package installs
 - `./install-mac.sh --uninstall` — remove the venv and launcher
@@ -89,7 +89,12 @@ pip install -e .
 termusic
 ```
 
-Or directly via Python:
+Useful CLI flags:
+- `termusic --cava` — enable CAVA visualiser on startup (required to enable by default on macOS)
+- `termusic --no-cava` — start in artwork-only mode (suppresses CAVA on Linux too)
+- `termusic --no-lyrics` — start with synced lyrics disabled
+
+Or run directly via Python:
 
 ```bash
 python3 -m termusic
@@ -99,17 +104,19 @@ python3 -m termusic
 
 ## Platform Support Matrix
 
-| Feature | Linux (PipeWire / MPRIS) | macOS 14.2+ (Intel & Apple Silicon) | macOS < 14.2 (Intel) |
-|:---|:---|:---|:---|
-| **Spotify** | MPRIS (`D-Bus`) | AppleScript + `media-control` | AppleScript + `media-control` |
-| **Apple Music** | — | AppleScript + `media-control` | AppleScript + `media-control` |
-| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Tab detection + `media-control` | Tab detection + `media-control` |
-| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Native CoreAudio Tap (`coreaudio` / `tap`) | PortAudio + `blackhole-2ch` |
-| **Terminal** | Any TrueColor terminal (Ghostty, Kitty, Alacritty, Foot, etc.) | Any TrueColor terminal (Ghostty, iTerm2, Kitty, Alacritty, etc.) | Any TrueColor terminal |
+| Feature | Linux (PipeWire / MPRIS) | macOS (Intel & Apple Silicon) |
+|:---|:---|:---|
+| **Default Mode** | Artwork + Lyrics + PipeWire CAVA | **Artwork + Synced Lyrics** (zero audio permissions) |
+| **Spotify** | MPRIS (`D-Bus`) | AppleScript + `media-control` |
+| **Apple Music** | — | AppleScript + `media-control` |
+| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Tab detection + `media-control` |
+| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Optional (`--cava` or `V`): CoreAudio Tap (14.2+) / BlackHole (<14.2) |
+| **Terminal** | Any TrueColor terminal (Ghostty, Kitty, Alacritty, Foot, etc.) | Any TrueColor terminal (Ghostty, iTerm2, Kitty, Alacritty, etc.) |
 
-### macOS Notes
-- **macOS 14.2+ (Sonoma / Sequoia / Tahoe):** On first launch with the visualiser enabled, grant **System Audio Recording** permission to your terminal app under **System Settings > Privacy & Security** so CAVA's CoreAudio tap can read playback audio.
-- **macOS < 14.2:** After installing `blackhole-2ch`, open **Audio MIDI Setup** -> `+` -> **Create Multi-Output Device** (check your speakers/headphones first, then **BlackHole 2ch**), and select it as your **Sound Output**.
+### Optional macOS Audio Visualiser Setup
+`terMusic` skips audio capture on macOS by default so you never hit macOS CLI recording permission errors. If you explicitly want the CAVA visualiser on Mac (`termusic --cava` or `V`):
+- **macOS 14.2+ (Sonoma / Sequoia / Tahoe):** Install `cava` (`./install-mac.sh --with-cava`), then add your **Terminal app** (e.g. `Ghostty.app`, `iTerm.app`, or `Terminal.app`) under **System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only**, and restart (`Cmd + Q`) your terminal.
+- **macOS < 14.2:** Install `cava` + `blackhole-2ch` (`./install-mac.sh --with-blackhole`), create a **Multi-Output Device** in **Audio MIDI Setup** (Speakers + BlackHole 2ch), select it as Sound Output, and allow Microphone access for your terminal app.
 
 ---
 
