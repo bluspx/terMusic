@@ -163,6 +163,7 @@ class MacOSPlayerDetector:
         bundle_id: str,
         title: str = "",
         has_ytm_browser_tab: bool = False,
+        album: str = "",
     ) -> Optional[str]:
         """
         Classify a macOS Now Playing bundleIdentifier into:
@@ -181,7 +182,12 @@ class MacOSPlayerDetector:
             return "YouTube Music"
 
         if any(b in lower_id for b in _BROWSER_BUNDLES):
-            if has_ytm_browser_tab or "youtube music" in lower_title or "music.youtube.com" in lower_title:
+            if (
+                has_ytm_browser_tab
+                or "youtube music" in lower_title
+                or "music.youtube.com" in lower_title
+                or bool((album or "").strip())
+            ):
                 return "YouTube Music"
             return None
 
@@ -209,6 +215,7 @@ class MacOSPlayerDetector:
 
         bundle_id = str(data.get("bundleIdentifier") or "")
         title = str(data.get("title") or "").strip()
+        album = str(data.get("album") or "").strip()
         is_browser = any(b in bundle_id.lower() for b in _BROWSER_BUNDLES)
         ytm_tab = self._find_youtube_music_tab(running_procs) if is_browser else None
 
@@ -216,11 +223,57 @@ class MacOSPlayerDetector:
             bundle_id=bundle_id,
             title=title,
             has_ytm_browser_tab=ytm_tab is not None,
+            album=album,
         )
         if not source:
             return None
 
         return self.parse_media_control_dict(data, source_name=source, ytm_tab=ytm_tab, running_procs=running_procs)
+
+    def _poll_nowplaying_cli(self, running_procs: Dict[str, int]) -> Optional[PlayerState]:
+        """Fallback Now Playing query via `nowplaying-cli` when `media-control` is unavailable."""
+        if not self._nowplaying_bin:
+            return None
+        ytm_tab = self._find_youtube_music_tab(running_procs)
+        has_firefox = "firefox" in running_procs or "zen" in running_procs
+        if not ytm_tab and not has_firefox:
+            return None
+        try:
+            out = subprocess.check_output(
+                [self._nowplaying_bin, "get", "title", "artist", "album", "duration", "elapsedTime", "playbackRate"],
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+            ).decode("utf-8", errors="ignore")
+        except Exception as e:
+            logger.debug("nowplaying-cli get failed: %s", e)
+            return None
+
+        lines = [line.strip() for line in out.splitlines()]
+        if len(lines) < 6:
+            return None
+
+        def _clean(val: str) -> str:
+            return "" if val in ("null", "(null)", "nil", "") else val
+
+        title = _clean(lines[0])
+        artist = _clean(lines[1])
+        album = _clean(lines[2])
+        if not title:
+            return None
+
+        if not ytm_tab and not album and "youtube music" not in title.lower():
+            return None
+
+        data: Dict[str, Any] = {
+            "bundleIdentifier": "org.mozilla.firefox" if has_firefox else "browser",
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "duration": _clean(lines[3]) or 0.0,
+            "elapsedTime": _clean(lines[4]) or 0.0,
+            "playbackRate": _clean(lines[5]) or 0.0,
+        }
+        return self.parse_media_control_dict(data, source_name="YouTube Music", ytm_tab=ytm_tab, running_procs=running_procs)
 
     def parse_media_control_dict(
         self,
@@ -516,6 +569,14 @@ return ""
                 if existing_music and existing_music.metadata.art_url and not am_state.metadata.art_url:
                     am_state.metadata.art_url = existing_music.metadata.art_url
                 active_found["macos:music"] = am_state
+
+        # 4. Fallback `nowplaying-cli` for browser YouTube Music if no active player is playing
+        if not any(p.is_playing for p in active_found.values()) and not any(
+            p.source_name == "YouTube Music" for p in active_found.values()
+        ):
+            np_state = self._poll_nowplaying_cli(running_procs)
+            if np_state:
+                active_found[np_state.bus_name] = np_state
 
         # 4. Fallback browser YouTube Music tab detection if media-control isn't installed
         if not any(p.source_name == "YouTube Music" for p in active_found.values()):

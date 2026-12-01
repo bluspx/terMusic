@@ -113,6 +113,8 @@ def test_macos_identify_music_source():
     assert detector.identify_music_source("com.google.Chrome", title="Some Video", has_ytm_browser_tab=False) is None
     assert detector.identify_music_source("com.google.Chrome", title="Track", has_ytm_browser_tab=True) == "YouTube Music"
     assert detector.identify_music_source("com.apple.Safari", title="Song - YouTube Music") == "YouTube Music"
+    assert detector.identify_music_source("org.mozilla.firefox", title="LOUIE V", album="Area 51") == "YouTube Music"
+    assert detector.identify_music_source("org.mozilla.firefox", title="Random Video", album="") is None
 
 
 def test_macos_parse_media_control_dict_and_artwork(tmp_path):
