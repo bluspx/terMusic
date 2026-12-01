@@ -58,14 +58,12 @@ Useful flags:
 
 What it does:
 - Detects your Homebrew prefix automatically (`/opt/homebrew` on Apple Silicon, `/usr/local` on Intel) or uses any existing Python `>= 3.10`.
-- Runs in **zero-permission Artwork + Synced Lyrics mode by default** (no `cava`, no BlackHole, and no System Audio Recording TCC permissions required).
+- Runs in **Artwork + Synced Lyrics mode** (no `cava`, no BlackHole, and no audio-recording TCC permissions required).
 - Offers optional `ungive/media-control` for browser **YouTube Music** and full Now Playing support on macOS 15.4+.
 - Creates an isolated virtual environment at `~/Library/Application Support/termusic/venv` and links `termusic` into your Homebrew `bin` (or `~/.local/bin/termusic`).
 
 Useful flags:
 - `./install-mac.sh --with-media-control` — auto-install `ungive/media-control`
-- `./install-mac.sh --with-cava` — also install `cava` (opt-in via `termusic --cava` or `V`)
-- `./install-mac.sh --with-blackhole` — also install `cava` + `blackhole-2ch` (for macOS `< 14.2`)
 - `./install-mac.sh --dev` — editable install for local development
 - `./install-mac.sh --no-sys-deps` — skip Homebrew package installs
 - `./install-mac.sh --uninstall` — remove the venv and launcher
@@ -90,8 +88,7 @@ termusic
 ```
 
 Useful CLI flags:
-- `termusic --cava` — enable CAVA visualiser on startup (required to enable by default on macOS)
-- `termusic --no-cava` — start in artwork-only mode (suppresses CAVA on Linux too)
+- `termusic --no-cava` — start in artwork-only mode on Linux
 - `termusic --no-lyrics` — start with synced lyrics disabled
 
 Or run directly via Python:
@@ -109,14 +106,9 @@ python3 -m termusic
 | **Default Mode** | Artwork + Lyrics + PipeWire CAVA | **Artwork + Synced Lyrics** (zero audio permissions) |
 | **Spotify** | MPRIS (`D-Bus`) | AppleScript + `media-control` |
 | **Apple Music** | — | AppleScript + `media-control` |
-| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Tab detection + `media-control` |
-| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Optional (`--cava` or `V`): CoreAudio Tap (14.2+) / BlackHole (<14.2) |
+| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Safari / Chromium tabs + `media-control` |
+| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Disabled on macOS (artwork-focused, zero TCC prompts) |
 | **Terminal** | Any TrueColor terminal (Ghostty, Kitty, Alacritty, Foot, etc.) | Any TrueColor terminal (Ghostty, iTerm2, Kitty, Alacritty, etc.) |
-
-### Optional macOS Audio Visualiser Setup
-`terMusic` skips audio capture on macOS by default so you never hit macOS CLI recording permission errors. If you explicitly want the CAVA visualiser on Mac (`termusic --cava` or `V`):
-- **macOS 14.2+ (Sonoma / Sequoia / Tahoe):** Install `cava` (`./install-mac.sh --with-cava`), then add your **Terminal app** (e.g. `Ghostty.app`, `iTerm.app`, or `Terminal.app`) under **System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only**, and restart (`Cmd + Q`) your terminal.
-- **macOS < 14.2:** Install `cava` + `blackhole-2ch` (`./install-mac.sh --with-blackhole`), create a **Multi-Output Device** in **Audio MIDI Setup** (Speakers + BlackHole 2ch), select it as Sound Output, and allow Microphone access for your terminal app.
 
 ---
 
@@ -124,7 +116,7 @@ python3 -m termusic
 
 - **Full-Terminal ASCII Album Art:** Scales dynamically to fill the terminal canvas with aspect-ratio correction (`TERMINAL_CELL_ASPECT = 0.50`), 24-bit TrueColor ANSI output (with 256-color fallback), particle morph transitions on track change, and persistent disk caching (`~/.cache/termusic/artwork/`).
 - **Adaptive Album Palette Theming:** Extracts `dominant`, `secondary`, `highlight`, and `muted` tones from the active cover and smoothly interpolates UI colors across track switches.
-- **Real-Time CAVA Visualiser (`V`):** Renders spectrum bars and waveform detail synced to the album palette; toggle off anytime with `V` for artwork-only mode.
+- **Real-Time CAVA Visualiser (`V`, Linux):** Renders spectrum bars and waveform detail synced to the album palette; toggle off anytime with `V` for artwork-only mode.
 - **Synchronized Floating Lyrics (`L`):** Timestamp-matched lyrics via LRCLIB with local caching (`~/.cache/termusic/lyrics/`).
 - **Audio Stream Telemetry HUD (`I`):** Compact diagnostics panel showing the active audio backend (`PipeWire/CAVA`, `CoreAudio/CAVA`, or `PortAudio/CAVA`), stream/source info, PID, palette swatches, and canvas dimensions.
 
@@ -139,7 +131,7 @@ python3 -m termusic
 | `B` | Previous track |
 | `LEFT` | Seek backward 5 seconds |
 | `RIGHT` | Seek forward 5 seconds |
-| `V` | Toggle CAVA Visualiser (On / Off) |
+| `V` | Toggle CAVA Visualiser (Linux only) |
 | `L` | Toggle Synchronized Lyrics |
 | `I` | Toggle Telemetry & Audio Stream HUD |
 | `Q` / `ESC` / `Ctrl+C` | Quit and restore terminal |

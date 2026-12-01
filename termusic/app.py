@@ -13,7 +13,6 @@ from termusic.artwork.fetcher import ArtworkFetcher
 from termusic.artwork.palette import AlbumPalette
 from termusic.artwork.transition import TrackTransitionManager, decode_title
 from termusic.audio.cava import CavaManager
-from termusic.audio.macos import MacOSAudioResolver
 from termusic.audio.pipewire import PipeWireResolver
 from termusic.lyrics.fetcher import LyricsFetcher
 from termusic.config import DEFAULT_CAVA_ENABLED, DEFAULT_FRAMERATE, DEFAULT_LYRICS_ENABLED
@@ -38,7 +37,7 @@ class TerMusicApp:
         if IS_MACOS:
             self.mpris_controller: Any = MacOSController()
             self.detector: Any = MacOSPlayerDetector(self.mpris_controller)
-            self.pipewire: Any = MacOSAudioResolver()
+            self.pipewire: Any = None
         else:
             self.mpris_controller = MPRISController()
             self.detector = PlayerDetector(self.mpris_controller)
@@ -50,8 +49,11 @@ class TerMusicApp:
         self.visualizer = SpectrumVisualizer(num_bars=24, max_height=3)
 
         self._running = False
-        if cava_enabled is None:
-            self.cava_enabled = False if IS_MACOS else DEFAULT_CAVA_ENABLED
+        if IS_MACOS:
+            # CAVA is intentionally disabled on macOS to avoid TCC audio capture restrictions
+            self.cava_enabled = False
+        elif cava_enabled is None:
+            self.cava_enabled = DEFAULT_CAVA_ENABLED
         else:
             self.cava_enabled = cava_enabled
         self.lyrics_enabled = lyrics_enabled
@@ -92,7 +94,9 @@ class TerMusicApp:
             return True
 
         if key == "v":
-            # Toggle optional CAVA mode
+            if IS_MACOS:
+                return True
+            # Toggle optional CAVA mode (Linux only)
             self.cava_enabled = not self.cava_enabled
             if self.cava_enabled:
                 # Activate audio capture
@@ -138,35 +142,22 @@ class TerMusicApp:
         return True
 
     def _start_cava_for_stream(self, stream: Any, bars: int) -> bool:
-        """Start CAVA using the backend/source appropriate for the resolved stream."""
-        method = getattr(stream, "method", "pipewire")
-        source = getattr(stream, "source", stream.object_serial)
+        """Start CAVA using the PipeWire stream (Linux only)."""
+        if IS_MACOS:
+            return False
         ok = self.cava.start(
             source_serial=stream.object_serial,
             bars=bars,
-            method=method,
-            source=source,
+            method="pipewire",
+            source=stream.object_serial,
         )
-        if not ok and IS_MACOS and method == "coreaudio" and source == "tap":
-            # Fallback to portaudio if CoreAudio tap lacks macOS recording permission or OS support
-            ok = self.cava.start(
-                source_serial="auto",
-                bars=bars,
-                method="portaudio",
-                source="auto",
-            )
-            if ok:
-                stream.method = "portaudio"
-                stream.source = "auto"
-                stream.backend = "PortAudio"
-                self._stream_diagnostic = "CoreAudio tap unavailable; using PortAudio fallback (grant System Audio Recording permission)."
         if not ok and self.cava.last_error:
             self._stream_diagnostic = self.cava.last_error
         return ok
 
     def update_audio_stream(self, player: Optional[PlayerState], bars: int):
-        """Resolve audio stream for the active player and start CAVA if enabled."""
-        if not player or not self.cava_enabled:
+        """Resolve PipeWire stream for the active player and start CAVA if enabled (Linux only)."""
+        if IS_MACOS or self.pipewire is None or not player or not self.cava_enabled:
             if self.cava.is_active():
                 self.cava.stop()
             return
@@ -264,7 +255,12 @@ class TerMusicApp:
                     if current_track_id != self._last_track_id:
                         if self.lyrics_enabled and m.title and m.title != "No Track Playing":
                             self.lyrics.request_lyrics(m.title, m.artist, m.album, m.length_sec)
-                        target_pal = self.artwork.get_palette(self._current_player.metadata.art_url)
+                        init_art_key = (
+                            m.art_url
+                            if (m.art_url and not self.artwork.has_failed(m.art_url))
+                            else self.artwork.get_track_art_key(m.title, m.artist, m.album)
+                        )
+                        target_pal = self.artwork.get_palette(init_art_key)
                         self.transition.on_track_changed(
                             new_track_id=current_track_id,
                             current_artwork=self._cached_artwork_lines,
@@ -280,7 +276,11 @@ class TerMusicApp:
                         if l_key not in self.lyrics._loaded_lyrics and l_key not in self.lyrics._pending_keys:
                             self.lyrics.request_lyrics(m.title, m.artist, m.album, m.length_sec)
 
-                    art_url = self._current_player.metadata.art_url
+                    raw_art_url = m.art_url
+                    if raw_art_url and not self.artwork.has_failed(raw_art_url):
+                        art_url = raw_art_url
+                    else:
+                        art_url = self.artwork.get_track_art_key(m.title, m.artist, m.album)
                     target_dims = (layout.art_w, layout.art_h)
 
                     # Update target palette from fetcher
@@ -350,7 +350,7 @@ class TerMusicApp:
                                 phase=anim_phase,
                             )
                         if art_url:
-                            self.artwork.request_artwork(art_url)
+                            self.artwork.request_artwork(art_url, title=m.title, artist=m.artist, album=m.album)
 
                     # Subtle cyber decode title reveal on track switch
                     disp_title = self._current_player.metadata.title

@@ -12,9 +12,9 @@ from pathlib import Path
 import re
 from typing import Dict, List, Optional, Tuple
 import urllib.parse
-import urllib.request
 
 from termusic.config import LYRICS_CACHE_DIR
+from termusic.platform import http_get_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -150,33 +150,32 @@ class LyricsFetcher:
 
         def _try_get(params: Dict[str, str]) -> Optional[LyricsData]:
             url = f"https://lrclib.net/api/get?{urllib.parse.urlencode(params)}"
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "terMusic/1.0 (https://github.com/bluspx/terMusic)",
-                    "Accept": "application/json",
-                },
-            )
+            headers = {
+                "User-Agent": "terMusic/1.0 (https://github.com/bluspx/terMusic)",
+                "Accept": "application/json",
+            }
+            raw_bytes = http_get_bytes(url, headers=headers, timeout=3.5, max_bytes=2 * 1024 * 1024)
+            if not raw_bytes:
+                return None
             try:
-                with urllib.request.urlopen(req, timeout=3.5) as resp:
-                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                    is_inst = bool(data.get("instrumental", False))
-                    synced_raw = data.get("syncedLyrics") or ""
-                    plain_raw = data.get("plainLyrics") or ""
+                data = json.loads(raw_bytes.decode("utf-8", errors="ignore"))
+                is_inst = bool(data.get("instrumental", False))
+                synced_raw = data.get("syncedLyrics") or ""
+                plain_raw = data.get("plainLyrics") or ""
 
-                    synced_lines = parse_lrc(synced_raw)
-                    plain_lines = [l.strip() for l in plain_raw.splitlines() if l.strip()]
+                synced_lines = parse_lrc(synced_raw)
+                plain_lines = [l.strip() for l in plain_raw.splitlines() if l.strip()]
 
-                    if synced_lines or plain_lines or is_inst:
-                        return LyricsData(
-                            track_key=key,
-                            title=title,
-                            artist=artist,
-                            synced_lines=synced_lines,
-                            plain_lyrics=plain_lines,
-                            is_instrumental=is_inst,
-                            is_loaded=True,
-                        )
+                if synced_lines or plain_lines or is_inst:
+                    return LyricsData(
+                        track_key=key,
+                        title=title,
+                        artist=artist,
+                        synced_lines=synced_lines,
+                        plain_lyrics=plain_lines,
+                        is_instrumental=is_inst,
+                        is_loaded=True,
+                    )
             except Exception:
                 pass
             return None
@@ -197,16 +196,14 @@ class LyricsFetcher:
         # 3. Fallback search endpoint with prioritized synced lyrics
         q_str = f"{clean_artist} {clean_title}"
         url_search = f"https://lrclib.net/api/search?{urllib.parse.urlencode({'q': q_str})}"
-        req_search = urllib.request.Request(
-            url_search,
-            headers={
-                "User-Agent": "terMusic/1.0 (https://github.com/bluspx/terMusic)",
-                "Accept": "application/json",
-            },
-        )
+        search_headers = {
+            "User-Agent": "terMusic/1.0 (https://github.com/bluspx/terMusic)",
+            "Accept": "application/json",
+        }
         try:
-            with urllib.request.urlopen(req_search, timeout=3.5) as resp:
-                results = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            raw_search = http_get_bytes(url_search, headers=search_headers, timeout=3.5, max_bytes=2 * 1024 * 1024)
+            if raw_search:
+                results = json.loads(raw_search.decode("utf-8", errors="ignore"))
                 best_synced: Optional[LyricsData] = None
                 best_plain: Optional[LyricsData] = None
 

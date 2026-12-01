@@ -8,9 +8,11 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import subprocess
 import sys
+import urllib.request
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
@@ -72,3 +74,33 @@ def find_binary(name: str) -> Optional[str]:
             return candidate
 
     return None
+
+
+def http_get_bytes(
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 5.0,
+    max_bytes: int = 10 * 1024 * 1024,
+) -> Optional[bytes]:
+    """
+    Fetch HTTP(S) bytes with urllib, falling back to macOS /usr/bin/curl on TLS cert issues
+    (e.g. python.org builds without bundled OpenSSL root certificates).
+    """
+    hdrs = headers or {}
+    req = urllib.request.Request(url, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(max_bytes)
+    except Exception:
+        if IS_MACOS and os.path.isfile("/usr/bin/curl"):
+            try:
+                cmd = ["/usr/bin/curl", "-fsSL", "--max-time", str(max(1, int(timeout) + 1))]
+                for k, v in hdrs.items():
+                    cmd.extend(["-H", f"{k}: {v}"])
+                cmd.append(url)
+                data = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=timeout + 2.0)
+                if data and len(data) <= max_bytes:
+                    return data
+            except Exception:
+                pass
+        return None

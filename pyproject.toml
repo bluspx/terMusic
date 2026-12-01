@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "termusic"
 version = "0.1.0"
-description = "Retro-futuristic ASCII terminal music visualiser powered by CAVA (PipeWire on Linux, CoreAudio/PortAudio on macOS)"
+description = "Retro-futuristic ASCII terminal music experience for Linux (PipeWire/CAVA) and macOS"
 readme = "README.md"
 authors = [{ name = "bluespecks" }]
 requires-python = ">=3.10"

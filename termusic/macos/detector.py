@@ -13,8 +13,11 @@ import os
 import subprocess
 import time
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image
 
 from termusic.config import ARTWORK_CACHE_DIR
 from termusic.macos.player import MacOSController, run_osascript
@@ -63,15 +66,25 @@ def _parse_iso_timestamp(ts: Optional[str]) -> Optional[float]:
 
 def _cache_base64_artwork(b64_data: str) -> str:
     """Decode base64 artwork bytes into ARTWORK_CACHE_DIR and return a file:// URL."""
-    if not b64_data:
+    if not b64_data or not isinstance(b64_data, str):
         return ""
     try:
-        raw = base64.b64decode(b64_data)
-        if not raw:
+        cleaned = b64_data.strip()
+        if cleaned.startswith("data:") and ";base64," in cleaned:
+            cleaned = cleaned.split(";base64,", 1)[1]
+        cleaned = "".join(cleaned.split())
+        if not cleaned:
             return ""
+        cleaned += "=" * (-len(cleaned) % 4)
+        raw = base64.b64decode(cleaned)
+        if not raw or len(raw) < 32:
+            return ""
+        # Validate image bytes before caching so corrupt payloads never block fallback
+        with Image.open(BytesIO(raw)) as img:
+            img.verify()
         digest = hashlib.sha256(raw).hexdigest()[:24]
         out_path = ARTWORK_CACHE_DIR / f"macos_{digest}.bin"
-        if not out_path.exists():
+        if not out_path.exists() or out_path.stat().st_size == 0:
             out_path.write_bytes(raw)
         return f"file://{out_path}"
     except Exception as e:
@@ -439,15 +452,20 @@ return ""
 
     def _extract_music_app_artwork(self, track_key: str) -> str:
         """Write Apple Music's embedded artwork bytes to cache once per track."""
-        if track_key == self._last_music_art_key:
+        if track_key == self._last_music_art_key and self._last_music_art_url:
             return self._last_music_art_url
 
         out_hash = hashlib.sha256(track_key.encode("utf-8")).hexdigest()[:24]
         out_path = ARTWORK_CACHE_DIR / f"macos_music_{out_hash}.bin"
-        if out_path.exists():
-            self._last_music_art_key = track_key
-            self._last_music_art_url = f"file://{out_path}"
-            return self._last_music_art_url
+        if out_path.exists() and out_path.stat().st_size > 32:
+            try:
+                with Image.open(out_path) as img:
+                    img.verify()
+                self._last_music_art_key = track_key
+                self._last_music_art_url = f"file://{out_path}"
+                return self._last_music_art_url
+            except Exception:
+                out_path.unlink(missing_ok=True)
 
         posix_out = str(out_path).replace('"', '\\"')
         script = f"""
@@ -455,23 +473,39 @@ if application "Music" is running then
   tell application "Music"
     if (count of artworks of current track) > 0 then
       set artData to raw data of artwork 1 of current track
-      set fh to open for access (POSIX file "{posix_out}") with write permission
-      set eof of fh to 0
-      write artData to fh
-      close access fh
-      return "ok"
+      set fh to missing value
+      try
+        set fh to open for access (POSIX file "{posix_out}") with write permission
+        set eof of fh to 0
+        write artData to fh
+        close access fh
+        return "ok"
+      on error
+        if fh is not missing value then
+          try
+            close access fh
+          end try
+        end if
+      end try
     end if
   end tell
 end if
 return ""
 """
         res = run_osascript(script, timeout=2.0)
+        if res == "ok" and out_path.exists() and out_path.stat().st_size > 32:
+            try:
+                with Image.open(out_path) as img:
+                    img.verify()
+                self._last_music_art_key = track_key
+                self._last_music_art_url = f"file://{out_path}"
+                return self._last_music_art_url
+            except Exception:
+                out_path.unlink(missing_ok=True)
+
         self._last_music_art_key = track_key
-        if res == "ok" and out_path.exists():
-            self._last_music_art_url = f"file://{out_path}"
-        else:
-            self._last_music_art_url = ""
-        return self._last_music_art_url
+        self._last_music_art_url = ""
+        return ""
 
     def _poll_music_applescript(self, pid: Optional[int], skip_art: bool = False) -> Optional[PlayerState]:
         """Query Music.app (Apple Music) directly via AppleScript."""

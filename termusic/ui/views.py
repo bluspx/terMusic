@@ -83,21 +83,22 @@ def render_stream_stats_hud(
 
     stream_serial = str(stream.object_serial) if stream else "UNLINKED"
     stream_node = str(stream.node_id) if stream else "N/A"
-    stream_state = stream.state.upper() if stream else ("SEARCHING" if diagnostic_msg else "STANDBY")
+    stream_state = stream.state.upper() if stream else (player.status.upper() if IS_MACOS else ("SEARCHING" if diagnostic_msg else "STANDBY"))
     stream_app = stream.application_name if stream else player.source_name
     stream_pid = str((stream.pid if stream else None) or player.pid or "N/A")
-    stream_backend = getattr(stream, "backend", "PipeWire") if stream else "Audio"
+    stream_backend = getattr(stream, "backend", "PipeWire") if stream else ("macOS Media" if IS_MACOS else "Audio")
 
     # Row 1: Header boundary
-    h_title = " [ TELEMETRY & AUDIO STREAM ] "
+    h_title = " [ TELEMETRY & PLAYBACK HUD ] " if IS_MACOS else " [ TELEMETRY & AUDIO STREAM ] "
     d_avail = max(0, inner_w - len(h_title) - 2)
     l_d = 2
     r_d = max(0, d_avail - l_d)
     hud_rows.append(f"{c_border}+" + "-" * l_d + f"{c_head}{h_title}{THEME.reset}{c_border}" + "-" * r_d + f"+{THEME.reset}")
 
     # Row 2: Engine, State, Application, PID
+    engine_label = "macOS MediaSession" if (IS_MACOS and stream is None) else f"{stream_backend}/CAVA"
     line2 = (
-        f"| {c_label}ENGINE:{THEME.reset} {c_val}{stream_backend}/CAVA{THEME.reset} ({pal.highlight_ansi}{stream_state}{THEME.reset})"
+        f"| {c_label}ENGINE:{THEME.reset} {c_val}{engine_label}{THEME.reset} ({pal.highlight_ansi}{stream_state}{THEME.reset})"
         f"  {c_label}TARGET:{THEME.reset} {c_val}{truncate(stream_app, 16)}{THEME.reset} (PID:{stream_pid})"
     )
     vlen2 = visible_len(line2)
@@ -107,11 +108,15 @@ def render_stream_stats_hud(
         line2 = truncate(line2, inner_w - 1) + f"{c_border}|{THEME.reset}"
     hud_rows.append(line2)
 
-    # Row 3: Stream Serial, Node ID, Spec & Track info
+    # Row 3: Stream Serial / Source, Artist & Track info
     track_title_short = truncate(meta.title, max(24, inner_w - 55))
     artist_short = truncate(meta.artist, max(16, (inner_w - 45) // 2))
+    if IS_MACOS and stream is None:
+        stream_col = f"{c_label}SOURCE:{THEME.reset} {c_val}{truncate(player.source_name, 14)}{THEME.reset}"
+    else:
+        stream_col = f"{c_label}STREAM:{THEME.reset} #{stream_serial} (Node:{stream_node})"
     line3 = (
-        f"| {c_label}STREAM:{THEME.reset} #{stream_serial} (Node:{stream_node})"
+        f"| {stream_col}"
         f"  {c_label}BY:{THEME.reset} {c_val}{artist_short}{THEME.reset}"
         f"  {c_label}TRACK:{THEME.reset} {c_val}{track_title_short}{THEME.reset} ({pct:.0f}%)"
     )
@@ -123,10 +128,15 @@ def render_stream_stats_hud(
     hud_rows.append(line3)
 
     # Row 4: Palette Swatches & Canvas/FPS
+    tail_col = (
+        f"{c_label}MODE:{THEME.reset} Artwork"
+        if (IS_MACOS and stream is None)
+        else f"{c_label}CAVA:{THEME.reset} {layout.spectrum_bars}b"
+    )
     line4 = (
         f"| {c_label}PALETTE:{THEME.reset} Dom{sw_dom} Hi{sw_hi} Sec{sw_sec} Mut{sw_mut}"
         f"  {c_label}CANVAS:{THEME.reset} {layout.art_w}x{layout.art_h} ({layout.box_w}x{layout.term_h})"
-        f"  {c_label}CAVA:{THEME.reset} {layout.spectrum_bars}b"
+        f"  {tail_col}"
     )
     vlen4 = visible_len(line4)
     if vlen4 < inner_w - 1:
@@ -284,11 +294,16 @@ def render_player_view(
             f"{pal.highlight_ansi}[B]{THEME.reset} {pal.dim_ansi}PREV{THEME.reset}",
             f"{pal.highlight_ansi}[SPACE]{THEME.reset} {pal.dim_ansi}{status_word}{THEME.reset}",
             f"{pal.highlight_ansi}[N]{THEME.reset} {pal.dim_ansi}NEXT{THEME.reset}",
-            f"{pal.highlight_ansi}[V]{THEME.reset} {pal.secondary_ansi if layout.cava_enabled else pal.dim_ansi}{cava_label}{THEME.reset}",
+        ]
+        if not IS_MACOS:
+            ctrl_items.append(
+                f"{pal.highlight_ansi}[V]{THEME.reset} {pal.secondary_ansi if layout.cava_enabled else pal.dim_ansi}{cava_label}{THEME.reset}"
+            )
+        ctrl_items.extend([
             f"{pal.highlight_ansi}[L]{THEME.reset} {pal.secondary_ansi if layout.lyrics_enabled else pal.dim_ansi}{lyrics_label}{THEME.reset}",
             f"{pal.highlight_ansi}[I]{THEME.reset} {pal.secondary_ansi if show_info_hud else pal.dim_ansi}{info_label}{THEME.reset}",
             f"{pal.highlight_ansi}[Q]{THEME.reset} {pal.dim_ansi}QUIT{THEME.reset}",
-        ]
+        ])
         controls_str = "   ".join(ctrl_items)
 
         if visible_len(controls_str) > inner_w:
@@ -297,11 +312,14 @@ def render_player_view(
                 f"{pal.highlight_ansi}[B]{pal.dim_ansi}P{THEME.reset}",
                 f"{pal.highlight_ansi}[SPC]{pal.dim_ansi}{status_word[:2]}{THEME.reset}",
                 f"{pal.highlight_ansi}[N]{pal.dim_ansi}N{THEME.reset}",
-                f"{pal.highlight_ansi}[V]{pal.dim_ansi}V{THEME.reset}",
+            ]
+            if not IS_MACOS:
+                ctrl_items.append(f"{pal.highlight_ansi}[V]{pal.dim_ansi}V{THEME.reset}")
+            ctrl_items.extend([
                 f"{pal.highlight_ansi}[L]{pal.dim_ansi}L{THEME.reset}",
                 f"{pal.highlight_ansi}[I]{pal.dim_ansi}I{THEME.reset}",
                 f"{pal.highlight_ansi}[Q]{pal.dim_ansi}Q{THEME.reset}",
-            ]
+            ])
             controls_str = "  ".join(ctrl_items)
 
         lines.append(wrap_row(pad_center(controls_str, inner_w)))

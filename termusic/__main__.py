@@ -21,7 +21,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     cava_group.add_argument(
         "--cava",
         action="store_true",
-        help="Enable CAVA audio visualiser on startup (off by default on macOS)",
+        help="Enable CAVA audio visualiser on startup (Linux only)",
     )
     cava_group.add_argument(
         "--no-cava",
