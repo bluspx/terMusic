@@ -20,11 +20,13 @@ from termusic.macos.detector import MacOSPlayerDetector
 from termusic.macos.player import MacOSController
 from termusic.mpris.detector import PlayerDetector
 from termusic.mpris.player import MPRISController, PlayerState
-from termusic.platform import IS_MACOS
+from termusic.platform import IS_MACOS, IS_WINDOWS
 from termusic.ui.layout import ResponsiveLayoutEngine
 from termusic.ui.spectrum import SpectrumVisualizer
 from termusic.ui.terminal import TerminalManager
 from termusic.ui.views import render_idle_view, render_player_view
+from termusic.windows.detector import WindowsPlayerDetector
+from termusic.windows.player import WindowsController
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,10 @@ class TerMusicApp:
             self.mpris_controller: Any = MacOSController()
             self.detector: Any = MacOSPlayerDetector(self.mpris_controller)
             self.pipewire: Any = None
+        elif IS_WINDOWS:
+            self.mpris_controller = WindowsController()
+            self.detector = WindowsPlayerDetector(self.mpris_controller)
+            self.pipewire = None
         else:
             self.mpris_controller = MPRISController()
             self.detector = PlayerDetector(self.mpris_controller)
@@ -49,8 +55,8 @@ class TerMusicApp:
         self.visualizer = SpectrumVisualizer(num_bars=24, max_height=3)
 
         self._running = False
-        if IS_MACOS:
-            # CAVA is intentionally disabled on macOS to avoid TCC audio capture restrictions
+        if IS_MACOS or IS_WINDOWS:
+            # CAVA is only used on Linux (PipeWire); macOS and Windows run clean Artwork + Lyrics mode
             self.cava_enabled = False
         elif cava_enabled is None:
             self.cava_enabled = DEFAULT_CAVA_ENABLED
@@ -94,7 +100,7 @@ class TerMusicApp:
             return True
 
         if key == "v":
-            if IS_MACOS:
+            if IS_MACOS or IS_WINDOWS:
                 return True
             # Toggle optional CAVA mode (Linux only)
             self.cava_enabled = not self.cava_enabled
@@ -128,13 +134,13 @@ class TerMusicApp:
             self._last_mpris_poll = 0.0
 
         elif key == "right":
-            if IS_MACOS:
+            if IS_MACOS or IS_WINDOWS:
                 self.mpris_controller.seek(bus, +5.0, current_pos=self._current_player.estimated_position())
             else:
                 self.mpris_controller.seek(bus, +5.0)
 
         elif key == "left":
-            if IS_MACOS:
+            if IS_MACOS or IS_WINDOWS:
                 self.mpris_controller.seek(bus, -5.0, current_pos=self._current_player.estimated_position())
             else:
                 self.mpris_controller.seek(bus, -5.0)
@@ -143,7 +149,7 @@ class TerMusicApp:
 
     def _start_cava_for_stream(self, stream: Any, bars: int) -> bool:
         """Start CAVA using the PipeWire stream (Linux only)."""
-        if IS_MACOS:
+        if IS_MACOS or IS_WINDOWS:
             return False
         ok = self.cava.start(
             source_serial=stream.object_serial,
@@ -157,7 +163,7 @@ class TerMusicApp:
 
     def update_audio_stream(self, player: Optional[PlayerState], bars: int):
         """Resolve PipeWire stream for the active player and start CAVA if enabled (Linux only)."""
-        if IS_MACOS or self.pipewire is None or not player or not self.cava_enabled:
+        if IS_MACOS or IS_WINDOWS or self.pipewire is None or not player or not self.cava_enabled:
             if self.cava.is_active():
                 self.cava.stop()
             return

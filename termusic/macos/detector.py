@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image
 
+from termusic.artwork.fetcher import cache_base64_artwork
 from termusic.config import ARTWORK_CACHE_DIR
 from termusic.macos.player import MacOSController, run_osascript
 from termusic.mpris.player import PlayerState, TrackMetadata
@@ -66,30 +67,7 @@ def _parse_iso_timestamp(ts: Optional[str]) -> Optional[float]:
 
 def _cache_base64_artwork(b64_data: str) -> str:
     """Decode base64 artwork bytes into ARTWORK_CACHE_DIR and return a file:// URL."""
-    if not b64_data or not isinstance(b64_data, str):
-        return ""
-    try:
-        cleaned = b64_data.strip()
-        if cleaned.startswith("data:") and ";base64," in cleaned:
-            cleaned = cleaned.split(";base64,", 1)[1]
-        cleaned = "".join(cleaned.split())
-        if not cleaned:
-            return ""
-        cleaned += "=" * (-len(cleaned) % 4)
-        raw = base64.b64decode(cleaned)
-        if not raw or len(raw) < 32:
-            return ""
-        # Validate image bytes before caching so corrupt payloads never block fallback
-        with Image.open(BytesIO(raw)) as img:
-            img.verify()
-        digest = hashlib.sha256(raw).hexdigest()[:24]
-        out_path = ARTWORK_CACHE_DIR / f"macos_{digest}.bin"
-        if not out_path.exists() or out_path.stat().st_size == 0:
-            out_path.write_bytes(raw)
-        return f"file://{out_path}"
-    except Exception as e:
-        logger.debug("Failed decoding macOS artworkData: %s", e)
-        return ""
+    return cache_base64_artwork(b64_data, cache_dir=ARTWORK_CACHE_DIR, prefix="macos")
 
 
 class MacOSPlayerDetector:

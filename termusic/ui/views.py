@@ -8,7 +8,7 @@ from typing import Any, List, Optional, Tuple
 from termusic.config import THEME
 from termusic.mpris.player import PlayerState
 from termusic.artwork.palette import AlbumPalette
-from termusic.platform import IS_MACOS
+from termusic.platform import IS_MACOS, IS_WINDOWS
 from termusic.ui.colors import (
     pad_center,
     pad_right,
@@ -81,22 +81,27 @@ def render_stream_stats_hud(
     sw_hi = f"{pal.highlight_ansi}██{THEME.reset}"
     sw_mut = f"{pal.muted_ansi}██{THEME.reset}"
 
+    non_cava_os = IS_MACOS or IS_WINDOWS
     stream_serial = str(stream.object_serial) if stream else "UNLINKED"
     stream_node = str(stream.node_id) if stream else "N/A"
-    stream_state = stream.state.upper() if stream else (player.status.upper() if IS_MACOS else ("SEARCHING" if diagnostic_msg else "STANDBY"))
+    stream_state = stream.state.upper() if stream else (player.status.upper() if non_cava_os else ("SEARCHING" if diagnostic_msg else "STANDBY"))
     stream_app = stream.application_name if stream else player.source_name
     stream_pid = str((stream.pid if stream else None) or player.pid or "N/A")
-    stream_backend = getattr(stream, "backend", "PipeWire") if stream else ("macOS Media" if IS_MACOS else "Audio")
+    default_backend = "Windows SMTC" if IS_WINDOWS else ("macOS Media" if IS_MACOS else "Audio")
+    stream_backend = getattr(stream, "backend", "PipeWire") if stream else default_backend
 
     # Row 1: Header boundary
-    h_title = " [ TELEMETRY & PLAYBACK HUD ] " if IS_MACOS else " [ TELEMETRY & AUDIO STREAM ] "
+    h_title = " [ TELEMETRY & PLAYBACK HUD ] " if non_cava_os else " [ TELEMETRY & AUDIO STREAM ] "
     d_avail = max(0, inner_w - len(h_title) - 2)
     l_d = 2
     r_d = max(0, d_avail - l_d)
     hud_rows.append(f"{c_border}+" + "-" * l_d + f"{c_head}{h_title}{THEME.reset}{c_border}" + "-" * r_d + f"+{THEME.reset}")
 
     # Row 2: Engine, State, Application, PID
-    engine_label = "macOS MediaSession" if (IS_MACOS and stream is None) else f"{stream_backend}/CAVA"
+    if non_cava_os and stream is None:
+        engine_label = "Windows SMTC" if IS_WINDOWS else "macOS MediaSession"
+    else:
+        engine_label = f"{stream_backend}/CAVA"
     line2 = (
         f"| {c_label}ENGINE:{THEME.reset} {c_val}{engine_label}{THEME.reset} ({pal.highlight_ansi}{stream_state}{THEME.reset})"
         f"  {c_label}TARGET:{THEME.reset} {c_val}{truncate(stream_app, 16)}{THEME.reset} (PID:{stream_pid})"
@@ -111,7 +116,7 @@ def render_stream_stats_hud(
     # Row 3: Stream Serial / Source, Artist & Track info
     track_title_short = truncate(meta.title, max(24, inner_w - 55))
     artist_short = truncate(meta.artist, max(16, (inner_w - 45) // 2))
-    if IS_MACOS and stream is None:
+    if non_cava_os and stream is None:
         stream_col = f"{c_label}SOURCE:{THEME.reset} {c_val}{truncate(player.source_name, 14)}{THEME.reset}"
     else:
         stream_col = f"{c_label}STREAM:{THEME.reset} #{stream_serial} (Node:{stream_node})"
@@ -130,7 +135,7 @@ def render_stream_stats_hud(
     # Row 4: Palette Swatches & Canvas/FPS
     tail_col = (
         f"{c_label}MODE:{THEME.reset} Artwork"
-        if (IS_MACOS and stream is None)
+        if (non_cava_os and stream is None)
         else f"{c_label}CAVA:{THEME.reset} {layout.spectrum_bars}b"
     )
     line4 = (
@@ -295,7 +300,7 @@ def render_player_view(
             f"{pal.highlight_ansi}[SPACE]{THEME.reset} {pal.dim_ansi}{status_word}{THEME.reset}",
             f"{pal.highlight_ansi}[N]{THEME.reset} {pal.dim_ansi}NEXT{THEME.reset}",
         ]
-        if not IS_MACOS:
+        if not (IS_MACOS or IS_WINDOWS):
             ctrl_items.append(
                 f"{pal.highlight_ansi}[V]{THEME.reset} {pal.secondary_ansi if layout.cava_enabled else pal.dim_ansi}{cava_label}{THEME.reset}"
             )
@@ -313,7 +318,7 @@ def render_player_view(
                 f"{pal.highlight_ansi}[SPC]{pal.dim_ansi}{status_word[:2]}{THEME.reset}",
                 f"{pal.highlight_ansi}[N]{pal.dim_ansi}N{THEME.reset}",
             ]
-            if not IS_MACOS:
+            if not (IS_MACOS or IS_WINDOWS):
                 ctrl_items.append(f"{pal.highlight_ansi}[V]{pal.dim_ansi}V{THEME.reset}")
             ctrl_items.extend([
                 f"{pal.highlight_ansi}[L]{pal.dim_ansi}L{THEME.reset}",
@@ -379,7 +384,7 @@ def render_idle_view(
         elif r == center_row + 1:
             sources_msg = (
                 f"{pal.dominant_ansi}Spotify{pal.dim_ansi}, {pal.secondary_ansi}Apple Music{pal.dim_ansi}, or {pal.highlight_ansi}YouTube Music"
-                if IS_MACOS
+                if (IS_MACOS or IS_WINDOWS)
                 else f"{pal.dominant_ansi}Spotify{pal.dim_ansi} or {pal.highlight_ansi}YouTube Music"
             )
             lines.append(

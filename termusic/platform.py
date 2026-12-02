@@ -16,6 +16,7 @@ from typing import Dict, Optional, Tuple
 
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = sys.platform == "win32"
 
 # Common install locations on macOS (Apple Silicon Homebrew, Intel Homebrew) and Linux
 _EXTRA_BIN_DIRS = (

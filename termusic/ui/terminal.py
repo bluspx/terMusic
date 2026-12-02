@@ -1,19 +1,32 @@
 """
-Low-level terminal management: raw input, alternate buffer, SIGWINCH resize, and flicker-free rendering.
+Low-level terminal management: raw input, alternate buffer, resize detection, and flicker-free rendering.
+Supports POSIX (Linux/macOS via termios/select/SIGWINCH) and Windows (msvcrt + Virtual Terminal ANSI).
 """
 
 from __future__ import annotations
+
 import atexit
 import os
 import select
 import signal
 import sys
-import termios
-import tty
 from typing import List, Optional, Tuple
 
+try:
+    import termios
+    import tty
+except ImportError:  # pragma: no cover - Windows
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
 from termusic.config import THEME
-from termusic.ui.colors import strip_ansi, visible_len
+from termusic.platform import IS_WINDOWS
+from termusic.ui.colors import visible_len
 
 
 class TerminalManager:
@@ -21,15 +34,17 @@ class TerminalManager:
 
     def __init__(self):
         self._orig_termios = None
+        self._orig_win_mode: Optional[int] = None
         self._is_raw = False
         self._resized = True
+        self._last_size: Tuple[int, int] = self.get_size()
         self._prev_frame: List[str] = []
 
-        # Setup SIGWINCH handler
-        try:
-            signal.signal(signal.SIGWINCH, self._handle_sigwinch)
-        except Exception:
-            pass
+        if not IS_WINDOWS and hasattr(signal, "SIGWINCH"):
+            try:
+                signal.signal(signal.SIGWINCH, self._handle_sigwinch)
+            except Exception:
+                pass
 
         atexit.register(self.restore)
 
@@ -45,14 +60,66 @@ class TerminalManager:
             return 80, 24
 
     def has_resized(self) -> bool:
+        if IS_WINDOWS:
+            cur = self.get_size()
+            if cur != self._last_size:
+                self._last_size = cur
+                return True
+            return False
         if self._resized:
             self._resized = False
             return True
         return False
 
+    def _enable_windows_vt_mode(self):
+        """Enable ANSI / 24-bit TrueColor Virtual Terminal sequences on Windows consoles."""
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+            mode = ctypes.c_uint32()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                self._orig_win_mode = mode.value
+                # ENABLE_PROCESSED_OUTPUT (0x1) | ENABLE_VIRTUAL_TERMINAL_PROCESSING (0x4)
+                kernel32.SetConsoleMode(handle, mode.value | 0x0001 | 0x0004)
+        except Exception:
+            pass
+
+    def _restore_windows_vt_mode(self):
+        if self._orig_win_mode is not None:
+            try:
+                import ctypes
+
+                kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+                handle = kernel32.GetStdHandle(-11)
+                kernel32.SetConsoleMode(handle, self._orig_win_mode)
+            except Exception:
+                pass
+            self._orig_win_mode = None
+
     def enter_raw_mode(self):
-        """Enter alternate screen buffer, hide cursor, and set cbreak raw mode."""
+        """Enter alternate screen buffer, hide cursor, and configure raw/non-blocking input."""
         if not sys.stdin.isatty():
+            return
+
+        if IS_WINDOWS:
+            try:
+                if hasattr(sys.stdout, "reconfigure"):
+                    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+            self._enable_windows_vt_mode()
+            self._is_raw = True
+            self._last_size = self.get_size()
+            try:
+                sys.stdout.write("\033[?1049h\033[?25l\033[2J")
+                sys.stdout.flush()
+            except Exception:
+                pass
+            return
+
+        if termios is None or tty is None:
             return
 
         try:
@@ -63,25 +130,57 @@ class TerminalManager:
             # Enter alternate screen buffer & hide cursor & clear screen
             sys.stdout.write("\033[?1049h\033[?25l\033[2J")
             sys.stdout.flush()
-        except Exception as e:
+        except Exception:
             pass
 
     def restore(self):
         """Restore terminal to original cooked state, show cursor, and exit alternate buffer."""
-        if self._is_raw and self._orig_termios is not None:
+        if not self._is_raw:
+            return
+
+        try:
+            sys.stdout.write(f"{THEME.reset}\033[?25h\033[?1049l")
+            sys.stdout.flush()
+        except Exception:
+            pass
+
+        if IS_WINDOWS:
+            self._restore_windows_vt_mode()
+        elif termios is not None and self._orig_termios is not None:
             try:
-                # Show cursor, exit alternate buffer, reset styles
-                sys.stdout.write(f"{THEME.reset}\033[?25h\033[?1049l")
-                sys.stdout.flush()
                 termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._orig_termios)
             except Exception:
                 pass
-            self._is_raw = False
+        self._is_raw = False
+
+    def _read_key_windows(self) -> Optional[str]:
+        if msvcrt is None or not msvcrt.kbhit():
+            return None
+        try:
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                code = msvcrt.getwch() if msvcrt.kbhit() else ""
+                arrow_map = {"H": "up", "P": "down", "M": "right", "K": "left"}
+                return arrow_map.get(code)
+            if ch == "\x1b":
+                return "esc"
+            if ch == " ":
+                return "space"
+            if ch in ("\r", "\n"):
+                return "enter"
+            if ch == "\x03":
+                return "ctrl_c"
+            return ch.lower()
+        except Exception:
+            return None
 
     def read_key(self) -> Optional[str]:
         """Non-blocking keyboard read. Returns key string or None."""
         if not self._is_raw:
             return None
+
+        if IS_WINDOWS:
+            return self._read_key_windows()
 
         # Check if stdin has bytes ready
         r, _, _ = select.select([sys.stdin], [], [], 0.0)

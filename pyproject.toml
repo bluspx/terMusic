@@ -5,13 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "termusic"
 version = "0.1.0"
-description = "Retro-futuristic ASCII terminal music experience for Linux (PipeWire/CAVA) and macOS"
+description = "Retro-futuristic ASCII terminal music experience for Linux (PipeWire/CAVA), macOS, and Windows"
 readme = "README.md"
 authors = [{ name = "bluespecks" }]
 requires-python = ">=3.10"
 dependencies = [
     "pillow>=10.0.0",
     "jeepney>=0.8.0; sys_platform == 'linux'",
+    "winrt-Windows.Media.Control; sys_platform == 'win32' and python_version >= '3.11'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32' and python_version >= '3.11'",
+    "winrt-Windows.Foundation; sys_platform == 'win32' and python_version >= '3.11'",
 ]
 
 [project.scripts]

@@ -29,6 +29,44 @@ logger = logging.getLogger(__name__)
 _USER_AGENT = f"terMusic/2.0 ({platform.system() or 'Linux'}; ASCII Visualiser)"
 
 
+def cache_artwork_bytes(raw: bytes, cache_dir: Optional[Path] = None, prefix: str = "art") -> str:
+    """Validate raw image bytes with Pillow, persist to disk cache, and return a file:// URL."""
+    if not raw or len(raw) < 32:
+        return ""
+    try:
+        with Image.open(BytesIO(raw)) as img:
+            img.verify()
+        target_dir = cache_dir or ARTWORK_CACHE_DIR
+        target_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(raw).hexdigest()[:24]
+        out_path = target_dir / f"{prefix}_{digest}.bin"
+        if not out_path.exists() or out_path.stat().st_size == 0:
+            out_path.write_bytes(raw)
+        return f"file://{out_path}"
+    except Exception as e:
+        logger.debug("Failed validating/caching artwork bytes: %s", e)
+        return ""
+
+
+def cache_base64_artwork(b64_data: str, cache_dir: Optional[Path] = None, prefix: str = "art") -> str:
+    """Decode base64 (or data URI) artwork bytes, validate, cache, and return a file:// URL."""
+    if not b64_data or not isinstance(b64_data, str):
+        return ""
+    try:
+        cleaned = b64_data.strip()
+        if cleaned.startswith("data:") and ";base64," in cleaned:
+            cleaned = cleaned.split(";base64,", 1)[1]
+        cleaned = "".join(cleaned.split())
+        if not cleaned:
+            return ""
+        cleaned += "=" * (-len(cleaned) % 4)
+        raw = base64.b64decode(cleaned)
+        return cache_artwork_bytes(raw, cache_dir=cache_dir, prefix=prefix)
+    except Exception as e:
+        logger.debug("Failed decoding base64 artwork: %s", e)
+        return ""
+
+
 class ArtworkFetcher:
     """Retrieves album artwork from remote or local URLs with persistent caching and palette analysis."""
 

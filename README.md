@@ -1,6 +1,6 @@
 # terMusic
 
-**A minimal, ASCII-first terminal music visualiser and player HUD for Linux and macOS (Intel & Apple Silicon).**
+**A minimal, ASCII-first terminal music visualiser and player HUD for Linux, macOS, and Windows.**
 
 The album artwork is the interface. `terMusic` turns the active album cover into a full-terminal ANSI TrueColor ASCII canvas with adaptive palette theming, synced floating lyrics, playback controls, and an optional real-time CAVA spectrum visualiser.
 
@@ -68,6 +68,28 @@ Useful flags:
 - `./install-mac.sh --no-sys-deps` — skip Homebrew package installs
 - `./install-mac.sh --uninstall` — remove the venv and launcher
 
+### Windows (Windows 10 / Windows 11)
+
+In PowerShell:
+```powershell
+.\install-windows.ps1
+```
+Or from Command Prompt (`cmd.exe`):
+```bat
+install-windows.bat
+```
+
+What it does:
+- Uses Python `>= 3.10` (or installs Python 3.12 via `winget` if missing).
+- Installs `pillow` and PyWinRT (`winrt-Windows.*` on Python 3.11+) for native **Windows SMTC** playback detection and controls (falls back to built-in PowerShell WinRT on Python 3.10).
+- Creates an isolated virtual environment at `%LOCALAPPDATA%\terMusic\venv`, installs a `termusic.cmd` launcher under `%LOCALAPPDATA%\terMusic\bin`, and adds it to your User `PATH`.
+
+Useful flags:
+- `.\install-windows.ps1 -Dev` — editable install for local development
+- `.\install-windows.ps1 -NoSysDeps` — skip `winget` Python installation
+- `.\install-windows.ps1 -Yes` — non-interactive mode
+- `.\install-windows.ps1 -Uninstall` — remove the venv and launcher
+
 <details>
 <summary>Manual install (pip / venv)</summary>
 
@@ -101,14 +123,14 @@ python3 -m termusic
 
 ## Platform Support Matrix
 
-| Feature | Linux (PipeWire / MPRIS) | macOS (Intel & Apple Silicon) |
-|:---|:---|:---|
-| **Default Mode** | Artwork + Lyrics + PipeWire CAVA | **Artwork + Synced Lyrics** (zero audio permissions) |
-| **Spotify** | MPRIS (`D-Bus`) | AppleScript + `media-control` |
-| **Apple Music** | — | AppleScript + `media-control` |
-| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Safari / Chromium tabs + `media-control` |
-| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Disabled on macOS (artwork-focused, zero TCC prompts) |
-| **Terminal** | Any TrueColor terminal (Ghostty, Kitty, Alacritty, Foot, etc.) | Any TrueColor terminal (Ghostty, iTerm2, Kitty, Alacritty, etc.) |
+| Feature | Linux (PipeWire / MPRIS) | macOS (Intel & Apple Silicon) | Windows (10 / 11) |
+|:---|:---|:---|:---|
+| **Default Mode** | Artwork + Lyrics + PipeWire CAVA | **Artwork + Synced Lyrics** | **Artwork + Synced Lyrics** |
+| **Spotify** | MPRIS (`D-Bus`) | AppleScript + `media-control` | Windows SMTC (`WinRT`) |
+| **Apple Music** | — | AppleScript + `media-control` | Windows SMTC (`WinRT`) |
+| **YouTube Music** | Browser MPRIS (`music.youtube.com`) | Safari / Chromium tabs + `media-control` | Browser SMTC (Chrome, Firefox, Edge, Brave) |
+| **Audio Visualiser** | Per-app PipeWire isolation (`pw-dump` + CAVA) | Disabled (artwork-focused) | Disabled (artwork-focused) |
+| **Terminal** | Any TrueColor terminal (Ghostty, Kitty, Alacritty, Foot, etc.) | Any TrueColor terminal (Ghostty, iTerm2, Kitty, Alacritty, etc.) | Windows Terminal, PowerShell, WezTerm, Alacritty |
 
 ---
 
@@ -118,7 +140,7 @@ python3 -m termusic
 - **Adaptive Album Palette Theming:** Extracts `dominant`, `secondary`, `highlight`, and `muted` tones from the active cover and smoothly interpolates UI colors across track switches.
 - **Real-Time CAVA Visualiser (`V`, Linux):** Renders spectrum bars and waveform detail synced to the album palette; toggle off anytime with `V` for artwork-only mode.
 - **Synchronized Floating Lyrics (`L`):** Timestamp-matched lyrics via LRCLIB with local caching (`~/.cache/termusic/lyrics/`).
-- **Audio Stream Telemetry HUD (`I`):** Compact diagnostics panel showing the active audio backend (`PipeWire/CAVA`, `CoreAudio/CAVA`, or `PortAudio/CAVA`), stream/source info, PID, palette swatches, and canvas dimensions.
+- **Audio Stream Telemetry HUD (`I`):** Compact diagnostics panel showing the active backend (`PipeWire/CAVA`, `macOS MediaSession`, or `Windows SMTC`), stream/source info, PID, palette swatches, and canvas dimensions.
 
 ---
 
@@ -146,4 +168,4 @@ Run the test suite:
 pytest
 ```
 
-Covers responsive layout dimensions (`40x10` through `160x50`) in Artwork and CAVA modes, ASCII conversion, palette extraction, particle morph transitions, synced lyrics, HUD rendering, Linux MPRIS/PipeWire isolation, and macOS (Intel `x86_64` & Apple Silicon `arm64`) detection/audio resolution.
+Covers responsive layout dimensions (`40x10` through `160x50`) in Artwork and CAVA modes, ASCII conversion, palette extraction, particle morph transitions, synced lyrics, HUD rendering, Linux MPRIS/PipeWire isolation, macOS (Intel `x86_64` & Apple Silicon `arm64`) detection/artwork fallback, and Windows SMTC detection/terminal handling.
